@@ -1,10 +1,21 @@
 # Launchpad
 
-A native macOS chat app for your personal AI team. You message bots like colleagues; each bot
-runs on **Claude Code** (your Claude plan), **Codex** (your ChatGPT plan) or a **local model** (Ollama, LM Studio),
-in its own folder.
+A native macOS chat app for your personal AI team. You message bots like colleagues, or put them in a group
+and let a lead hand out the work. Each bot runs on **Claude Code** (your Claude plan), **Codex** (your ChatGPT plan)
+or a **local model** (Ollama, LM Studio), in its own folder on your Mac.
 
-Personal use only. No backend: everything lives in `~/Launchpad/`.
+Personal use only. No backend: everything lives in `~/Launchpad/`, and secrets live in the macOS Keychain.
+
+![Launchpad with a bot chat open and the team list on the left](docs/shots/01-home.png)
+
+## What it does
+
+
+- **Talk to a bot** like a colleague: streaming replies, a collapsible list of the steps it took, Stop, and plain-English errors.
+- **Put bots in a group.** The lead replies first and hands work out by @mention. Members go one at a time (or in
+  parallel when the lead says so). A team keeps going until the task is done or a bot asks you something; only a loop
+  or the safety cap (Settings > Group runs) stops it, with a reason. A **Huddle** gets a quick view from each member.
+- **Bots ask before they act.** Approval cards appear before a bot deploys, sends, spends or deletes.
 
 ## Run it
 
@@ -98,6 +109,7 @@ LAUNCHPAD_LIVE_TESTS=1 swift test --filter LiveEngineTests
     SUMMARY.md      decisions, owners, open issues (kept by the lead)
     workspace/      the group's shared project folder
   skills/<skill-id>/SKILL.md
+  workspaces.json         which workspace each bot and group is in (General when absent)
   chats/<chat-id>.json    title, members, engine session per bot
   chats/<chat-id>.jsonl   message history
   chats/threads/<chat-id>/  earlier threads of that chat (index.json, <thread-id>.jsonl)
@@ -111,66 +123,83 @@ straight away. If `CLAUDE.md` and `AGENTS.md` differ, the one edited most recent
 
 Set `LAUNCHPAD_HOME` to use a different folder (handy for trying things out).
 
-## What's in it
+## Features
 
-- **Chats** with any bot or group, streaming replies, a collapsible list of steps, Stop, and plain-English errors.
-- **Bots** you create or **Hire** (Lead, Planner, Designer, Frontend, Backend, Tester, Reviewer, Shipper), or the whole
-  **Dev team** with a `#build-and-ship` group in one click.
-- **Groups**: the lead replies first and hands work out by @mention; members go one at a time (or in parallel when the
-  lead says so); a team keeps going until the task is done or a bot asks you something, and only a loop or the safety cap (Settings › Group runs) stops it, with a reason. A **Huddle** gets a quick view from each member.
-- **Skills** library (with Graphify one click away), given to bots or whole groups, plus **Teach a skill** from any chat.
-- **Connectors** (MCP servers) per bot or group, secrets in the Keychain.
-- **Chat tools**: bots react, send GIFs, run polls, ask tappable questions, share a plan with Start / Cancel before
-  long tasks and set up routines, through the bundled `launchpad-chat` MCP server. Right-click a message to react, pin,
-  save, edit, delete, forward, ask another bot for a review or branch from it. Drop files on a chat to attach them;
-  export a chat to Markdown; ⌘K jumps anywhere; saved prompts sit in the composer's + menu.
-- **Team**: shared team notes (`Shared/TEAM.md`, editable in Settings), bots that ask a teammate for help in a 1:1
-  chat, and "Describe your bot" to draft a new bot from one line.
-- **Approval cards**: bots ask before deploying, sending, spending or deleting. For Claude Code bots this is enforced
-  by a hook, not just requested.
-- **Safety**: per-bot permissions (Ask / Allow / Never for send, delete,
-  spend, change, commands outside its folder, use your Mac), a guard that really reads shell commands, locked skills,
-  the macOS sandbox with an optional lock-down, and undo for a bot's file changes.
+
+### Your team
+- **Bots** you create, **Hire** from the catalog (Lead, Planner, Designer, Frontend, Backend, Tester, Reviewer,
+  Shipper and more), or start the whole **Dev team** with a `#build-and-ship` group in one click. "Describe your bot"
+  drafts a new bot from one line.
+- **Spawn a group from chat:** ask any bot for a team for a job and it proposes Lean, Recommended or Full options on a
+  card. Pick one, tweak it and launch. A proposal never grants Full access.
+- **Workspaces** keep projects apart (for example work and personal). A switcher sits at the top of the sidebar
+  (⌘1 to ⌘9). Move chats, groups and bots between workspaces, duplicate a team into another, and repair a damaged
+  workspaces file from Settings.
+- **Shared team notes** (`Shared/TEAM.md`, editable in Settings) that every bot reads, and bots that ask a teammate
+  for help in a 1:1 chat.
+
+
+### Skills, apps and memory
+- **Skills** library (Graphify one click away), given to bots or whole groups, plus **Teach a skill** from any chat.
+  **Always-on skills** can be switched on per chat or group from the composer's Skills button, with a token estimate.
+- **Connectors** (MCP servers) per bot or group, with secrets in the Keychain. A shared **browser** the bots can open
+  and keep open while you watch.
+- **Marketplace** of roles, team packs, skills and app presets with logos (`CatalogRoles.swift`, `TeamPacks.swift`,
+  `CatalogSkills.swift`, `ConnectorCatalog.swift`).
+- **Memory:** each bot keeps `MEMORY.md` by topic. When a chat goes quiet a cheap no-tools pass files lasting facts
+  (secrets redacted, size capped, daily limit per bot), and every change can be undone.
+
+### In the chat
+- **Needs you:** when a bot's message asks you something (a "Needs you" block or a line starting `@oscar`), it shows
+  as a highlighted card pinned above the composer, with buttons for its choices. A count and list cover every chat.
+- **Chat tools** through the bundled `launchpad-chat` MCP server: bots react, send GIFs, run polls, ask tappable
+  questions, share a plan with Start and Cancel before long tasks, and set up routines.
+- **Messages:** right-click to react, pin, save, edit, delete, forward, ask another bot for a review or branch from it.
+  Drop or paste files and screenshots on a chat; Shift+Return for a new line; export a chat to Markdown;
+  ⌘K jumps anywhere; saved prompts sit in the composer's + menu.
+- **Long chats:** a context ring in the header, threads (New thread, Compact, Branch from here, past threads),
+  auto-compacting, side questions that fork the session, a live to-do list, a backup engine when a plan's limit is hit,
+  and **Steer now** to redirect a busy bot (or a working group) mid-step by writing to it.
 - **Routines** on a schedule or when a file appears, and plan **usage** in the sidebar.
-- **Marketplace**: 35 roles, 5 team packs, 41 skills and 40 app (MCP)
-  presets with logos. See `CatalogRoles.swift`, `TeamPacks.swift`, `CatalogSkills.swift`, `ConnectorCatalog.swift`.
 
-- **Conversation tools**: a backup engine when a plan's limit is hit, the bot's live to-do list, a context ring in the
-  chat header, threads (New thread, Compact, Branch from here, past threads), side questions that fork the session,
-  and steering a busy bot by just writing to it.
+### Safety
+- **Per-bot permissions** (Ask, Allow or Never for send, delete, spend, change, commands outside its folder, use your
+  Mac), a guard that really reads shell commands, locked skills, the macOS sandbox with an optional lock-down, undo for
+  a bot's file changes, and a guard that refuses credential files and the Keychain tool.
+- **Approvals:** for Claude Code bots this is enforced by a hook, not just requested. **Full freedom** is a per-group
+  setting where anything a bot's rules would ask about goes through without a card. Anything set to **Never**, locked skills,
+  Launchpad's own files and locked-down bots are still held back or still ask. The chat header shows when it is on, and 1:1 chats always ask.
+- See [SECURITY.md](SECURITY.md).
 
-- **iPhone app** (`iOS/`): pair your phone in Settings › Mobile and chat with your bots from it, answer their
-  questions and approval cards, and stop work. The bots keep running on the Mac. See BUILD_LOG.md.
-
-- **On your Mac**: an **Office** page (every bot's desk with live status, a live activity feed, watch a bot work, team
-  notes), a **menu bar** icon (who's working, who needs you, recent chats, Stop), **Quick Ask** on ⌃⌥B from any app,
-  chats in their **own windows**, **back / forward** with ⌘[ and ⌘], the Mac kept **awake** while bots work, and
-  **notifications** you can reply to while Launchpad is in the background.
-
+### On your Mac and your phone
+- **Office:** every bot's desk with live status, an activity feed, and watch a bot work. A **menu bar** icon shows who
+  is working and who needs you. **Quick Ask** on ⌃⌥B from any app, chats in their **own windows**, back and forward
+  with ⌘[ and ⌘], the Mac kept **awake** while bots work, and notifications you can reply to.
+- **Create ticket:** select text in any Mac app, press ⌃⌥T (or right-click > Services), and a bot drafts and files a
+  Jira ticket from it. It asks first by default. (It needs a ticket skill copied from your own Mac; see BUILD_LOG.md.)
+- **iPhone app** (`iOS/`): pair your phone in Settings > Mobile to chat with your bots, answer questions and approval
+  cards, and stop work. The bots keep running on the Mac.
 - **Computer use** (optional): turn on "Use this Mac" for a Claude Code bot and it can click and type in your apps in
-  the background through [Cua Driver](https://github.com/trycua/cua). Settings › Computer use installs it (in Terminal)
-  and checks Accessibility and Screen Recording. Every action asks you first (the bot's "Use your Mac" permission), and
-  bots claim an app so two never drive the same one.
+  the background through [Cua Driver](https://github.com/trycua/cua). Each action asks you first unless that bot's "Use your Mac" permission is set to Allow (or its group is in Full freedom), and bots claim an
+  app so two never drive the same one.
+- **Screenshots and short videos of one window** for docs: the `capture-screen` skill. It captures a single window by
+  process id, never the whole screen, and is meant for demo data only. Screenshots are tested; video recording has
+  had one short silent test and needs cropping before use.
 
-- **Memory**: each bot keeps `MEMORY.md` by topic. When a chat goes quiet, a cheap no-tools pass files lasting
-  facts there (secrets redacted, size capped, daily limit per bot), and every change can be undone.
+## Try it
+
 
 ## Code layout
 
-- `Sources/LaunchpadCore`: everything that isn't UI. Bot and chat storage, the folder watcher,
-  the engine runner (`Runner/`), stream parsers for both CLIs, plain-English errors, markdown blocks.
-  Builds and tests on Linux too.
-- `Sources/Launchpad`: the SwiftUI app. `Resources/Logos` holds the app logos (Simple Icons, CC0, plus a few vendor icons).
+- `Sources/LaunchpadCore`: everything that isn't UI, and it builds and tests on Linux too. Bot, chat and workspace
+  storage, the folder watcher, the engine runner (`Runner/`), stream parsers for both CLIs, plain-English errors,
+  markdown blocks, asks, team proposals, tickets, and `Guard/` and `Safety/` (the shell parser, rules engine, hook,
+  approval handshake, permissions, sandbox profile, snapshots for undo).
+- `Sources/Launchpad`: the SwiftUI app (macOS only). `Resources/Logos` holds the app logos (Simple Icons, CC0, plus a
+  few vendor icons).
 - `Sources/launchpad-guard`: the approval hook Claude Code runs before shell commands and MCP tools.
-
-- `Sources/Launchpad`: the SwiftUI app.
-- `Sources/LaunchpadCore/Guard`: the permission guard (shell parser, rules engine, hook and approval handshake).
-- `Sources/LaunchpadCore/Safety`: permissions model, sandbox profile, site gateway, snapshots for undo.
-- `Sources/launchpad-guard`: the hook Claude Code runs before tool calls (`launchpad-guard hook <rules.json> …`).
-- `Sources/LaunchpadCore/Desktop` and `Office.swift`: computer use (Cua Driver, app claims), the Office's desk states,
-  back/forward history and notification text. The Mac side is in `Sources/Launchpad` (`OfficeView`, `MenuBarContent`,
-  `QuickAsk`, `PopOut`, `MacSupport`, `ComputerUseController`, `MacSettingsViews`, `AppModel+Desk`).
-- `Tests/LaunchpadCoreTests`: runner, parser, storage and markdown tests. Parser fixtures are real
-  CLI output.
+- `iOS/`: the iPhone app.
+- `Tests/LaunchpadCoreTests`: runner, parser, storage and markdown tests. Parser fixtures are real CLI output.
+- `scripts/`: build, install, update, release, signing and the demo-data generator for screenshots.
 
 See [BUILD_LOG.md](BUILD_LOG.md) for what's built, decisions made, and what's next.

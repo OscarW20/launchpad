@@ -1044,8 +1044,6 @@ final class AppModel {
         guard let meta = chat(chatId) else { return }
         loadMessagesIfNeeded(chatId)
         append(message, to: chatId)
-        // Your reply closes any ask waiting on you in this chat.
-        if message.role == .user { AskCenter.shared.refresh(after: 1) }
         if meta.kind == .group {
             if isRunning(chatId) {
                 if let running = runningGroups[chatId] {

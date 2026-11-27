@@ -1877,3 +1877,24 @@ and installed, and neither program ran; a wrong `origin` and a URL rewrite each 
 - **Demo workspaces:** the demo group and its four bots stay in General, and the other two bots each sit in their own workspace, so no group has a member in another workspace and the app shows no "Some groups have extra members" card. Group chat and Groups badge now show; the Bots badge is 4 because two of the six bots live in other workspaces.
 - **Plan usage:** `HOME`/`CODEX_HOME` pointed at empty folders did not hide the real ChatGPT usage numbers, so the panel is painted out of the image afterwards (said so wherever the image is used).
 - **Not done:** opening Skills and the workspace switcher in the demo copy. System Events was refused and posted mouse events were ignored; a bot can't click inside the app.
+
+### The Needs you card is gone; the chat follows a reply and opens at the bottom (2026-11-27)
+Oscar found the amber Needs you box useless and wants decisions asked in the chat, with the separate question card the bots already send.
+- **Removed**: `AskViews.swift` and every use of it: the pinned amber card and tray above the message box, the amber banner and the
+  folded "Show report" inside a message, the Needs you toolbar button and list, the count on the sidebar's Chats row and on each
+  workspace in the switcher, and the "Needs you: …" notification text (replies are announced as before, and a question, plan or approval
+  still raises its own notification). The core (`AskParser`, `AskInbox`) is untouched and now unused by the app. The approval card
+  (orange icon, accent border) and the plan and question cards are not the box Oscar meant and are unchanged.
+- **Following a reply**: cause: "at the bottom" was worked out from where the end marker sat, so one tall chunk of reply, an image loading
+  late or a card appearing pushed the marker more than 120 points away and the chat decided you had scrolled up, and stopped following for
+  good. Now `ScrollIntent` reads the scroll view's live-scroll notifications, which only your own trackpad, wheel or scroll bar send, so
+  being at the bottom is your decision. While you're there, anything that pushes the end below the screen pulls the list back down;
+  scroll up and it leaves you alone; scroll back to the bottom (or press New messages) and it follows again. Your own message, steering,
+  and several bots speaking in a group all go through the same path.
+- **Launch position**: cause: opening a chat scrolled to the bottom once, but the list is lazy and its height is an estimate until laid
+  out, so it landed short, near the top for a long chat. Opening a chat (or launching the app) now lands on the bottom and again at 0.05,
+  0.2, 0.5 and 1 second as it settles; opening on a particular message (pinned bar, saved message, ⌘K) still stays there.
+- A question that isn't the last message isn't specially brought into view.
+
+Tests: none new (UI only). Not tried in the running app: following a long streaming reply, a late image, a group with several bots,
+scrolling up and back, and relaunching into a long chat.

@@ -15,7 +15,6 @@ struct ConversationView: View {
             Rectangle().fill(Theme.line).frame(height: 1)
             PinnedBar(chatId: chatId)
             MessagesList(chatId: chatId)
-            NeedsYouTray(chatId: chatId)
             Composer(chatId: chatId)
         }
         .overlay {
@@ -287,6 +286,8 @@ struct MessagesList: View {
     @State private var atBottom = true
     @State private var viewport: CGFloat = 0
     @State private var unseen = false
+    /// Set while the list was opened on (or sent to) a particular message, so the open-at-the-bottom landing leaves it alone.
+    @State private var jumping = false
 
     var body: some View {
         let messages = model.messages(for: chatId)
@@ -344,6 +345,10 @@ struct MessagesList: View {
                 .padding(.vertical, 20)
                 .frame(maxWidth: 860)
                 .frame(maxWidth: .infinity)
+                .background(ScrollIntent { near in
+                    if near != atBottom { atBottom = near }
+                    if near { unseen = false }
+                })
             }
             .coordinateSpace(name: "chatScroll")
             .background(GeometryReader { g in
@@ -352,14 +357,31 @@ struct MessagesList: View {
                     .onChange(of: g.size.height) { viewport = g.size.height }
             })
             .onPreferenceChange(ChatBottomKey.self) { bottom in
-                let near = bottom <= viewport + 120
-                if near != atBottom { atBottom = near }
-                if near { unseen = false }
+                // Whether you're "at the bottom" comes from your own scrolling (see ScrollIntent), not from where the end
+                // marker is: a tall chunk of reply, an image loading late or a card appearing moves the marker without you
+                // having scrolled. While you're following, anything that pushes the end below the screen pulls it back.
+                if atBottom, viewport > 0, bottom > viewport + 2 {
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
+            }
+            .task(id: chatId) {
+                // Opening a chat (or launching the app) shows the latest message. The list is lazy and its height is an
+                // estimate until it has been laid out, so land on the bottom, then again as it settles.
+                defer { jumping = false }
+                if jumping || model.jump != nil { return }   // opened on a particular message: leave it there
+                atBottom = true
+                unseen = false
+                for delay in [0.05, 0.2, 0.5, 1.0] {
+                    try? await Task.sleep(for: .seconds(delay))
+                    if Task.isCancelled || jumping || model.jump != nil || !atBottom { return }
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
             }
             .overlay(alignment: .bottom) {
                 if unseen && !atBottom {
                     Button {
                         unseen = false
+                        atBottom = true   // following again
                         withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
                     } label: {
                         Label("New messages", systemImage: "arrow.down")
@@ -391,6 +413,8 @@ struct MessagesList: View {
     private func jumpIfAsked(_ proxy: ScrollViewProxy) -> Bool {
         guard let jump = model.jump, jump.chatId == chatId else { return false }
         model.jump = nil
+        atBottom = false   // you asked to see an earlier message: don't pull the list back down
+        jumping = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
             withAnimation { proxy.scrollTo(jump.messageId, anchor: .center) }
             highlighted = jump.messageId
@@ -404,9 +428,62 @@ struct MessagesList: View {
             unseen = true
             return
         }
+        if force { atBottom = true; unseen = false }
         withAnimation(.easeOut(duration: 0.15)) {
             proxy.scrollTo("bottom", anchor: .bottom)
         }
+    }
+}
+
+/// Tells the list when *you* scroll (trackpad, wheel or scroll bar) and whether you stopped at the bottom. It listens for the
+/// scroll view's live-scroll notifications, which only your own scrolling sends: content growing, or the list scrolling itself,
+/// doesn't. That's what lets the chat keep following a reply while you're at the bottom, and leave you alone once you scroll up.
+struct ScrollIntent: NSViewRepresentable {
+    /// `true` when you've scrolled to (or within a few points of) the bottom.
+    var onChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.onChange = onChange
+        return probe
+    }
+
+    func updateNSView(_ nsView: Probe, context: Context) {
+        nsView.onChange = onChange
+        DispatchQueue.main.async { nsView.attachIfNeeded() }
+    }
+
+    final class Probe: NSView {
+        var onChange: (Bool) -> Void = { _ in }
+        private var observers: [NSObjectProtocol] = []
+        private weak var watched: NSScrollView?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            attachIfNeeded()
+        }
+
+        func attachIfNeeded() {
+            guard let scrollView = enclosingScrollView, scrollView !== watched else { return }
+            detach()
+            watched = scrollView
+            for name in [NSScrollView.didLiveScrollNotification, NSScrollView.didEndLiveScrollNotification] {
+                observers.append(NotificationCenter.default.addObserver(forName: name, object: scrollView, queue: .main) { [weak self, weak scrollView] _ in
+                    guard let self, let scrollView, let document = scrollView.documentView else { return }
+                    let visible = scrollView.documentVisibleRect
+                    let distance = document.isFlipped ? document.frame.height - visible.maxY : visible.minY
+                    self.onChange(distance < 40)
+                })
+            }
+        }
+
+        private func detach() {
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            watched = nil
+        }
+
+        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
     }
 }
 

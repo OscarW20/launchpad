@@ -192,12 +192,6 @@ struct BotMessageView: View {
                 if message.deleted == true {
                     DeletedBubble()
                 } else {
-                    let parts = AskText.split(message, live: live)
-                    // An ask to you goes first, so a long report never hides what's needed.
-                    if let ask = parts.ask {
-                        AskTranscriptLine(message: message, ask: ask, chatId: chatId)
-                    }
-
                     if let todos = message.todos, !todos.isEmpty {
                         TodoListView(items: todos)
                     }
@@ -207,9 +201,9 @@ struct BotMessageView: View {
                     }
 
                     let hasTeam = TeamText.hasProposal(message, live: live)
-                    let reportText = hasTeam ? TeamProposalParser.stripped(parts.report) : parts.report
+                    let reportText = hasTeam ? TeamProposalParser.stripped(message.text) : message.text
                     if !reportText.isEmpty {
-                        if parts.ask != nil { CollapsibleReport(text: reportText) } else { MarkdownView(text: reportText) }
+                        MarkdownView(text: reportText)
                     }
                     if hasTeam { ProposedTeamCard(message: message, chatId: chatId) }
 

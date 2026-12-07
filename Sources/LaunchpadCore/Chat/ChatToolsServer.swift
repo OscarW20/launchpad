@@ -21,6 +21,8 @@ public final class ChatToolsServer {
     private let fm: FileManager
     private let now: () -> Date
     private let sleep: (TimeInterval) -> Void
+    /// The iPhone simulator tool (images come back as MCP image content, so it's handled apart from `call`).
+    public var simulator = SimulatorTool()
 
     public init(config: ChatToolsConfig, fileManager: FileManager = .default, now: @escaping () -> Date = Date.init,
                 sleep: @escaping (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) {
@@ -65,6 +67,10 @@ public final class ChatToolsServer {
         case "tools/call":
             let name = params["name"] as? String ?? ""
             let args = params["arguments"] as? [String: Any] ?? [:]
+            if name == SimulatorTool.name {
+                let (content, isError) = simulator.call(args)
+                return result(["content": content, "isError": isError])
+            }
             let (text, isError) = call(name, args)
             return result(["content": [["type": "text", "text": text]], "isError": isError])
         default:
@@ -294,7 +300,7 @@ public final class ChatToolsServer {
     // MARK: Tool list
 
     public static let toolNames = ["create_routine", "list_routines", "ask_user", "share_plan", "react", "send_gif",
-                                   "start_poll", "vote", "use_app", "done_with_app"]
+                                   "start_poll", "vote", "use_app", "done_with_app", SimulatorTool.name]
 
     public static var tools: [[String: Any]] {
         let obj = "object", s = "string"
@@ -354,6 +360,7 @@ public final class ChatToolsServer {
                 "required": ["app"]] as [String: Any]],
             ["name": "done_with_app", "description": "Let go of an app you claimed with use_app. Leave app out to let go of all of them.",
              "inputSchema": ["type": obj, "properties": ["app": ["type": s]]] as [String: Any]],
+            SimulatorTool.schema,
         ]
     }
 }

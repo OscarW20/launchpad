@@ -1898,3 +1898,11 @@ Oscar found the amber Needs you box useless and wants decisions asked in the cha
 
 Tests: none new (UI only). Not tried in the running app: following a long streaming reply, a late image, a group with several bots,
 scrolling up and back, and relaunching into a long chat.
+
+### iPhone simulator: controller and a `simulator` tool for bots (2026-12-07)
+- **What's on this Mac:** Xcode 27.2 with `simctl`; iPhone 16/17 and iPad simulators on iOS 18.4 to 27.0. `iOS/LaunchpadPhone` builds for the simulator (unsigned; `-disable-sandbox` so Swift macros run when the build is inside a bot's sandbox). No idb, so no taps, typing or swipes yet: `simctl` has none.
+- **`SimulatorController` (LaunchpadCore/Simulator):** list devices (newest runtime first), pick one by name, UDID or "the running one", boot (waits until ready; fine if already running), shut down, build a project or workspace for the simulator (first scheme by default, its own derived-data folder per project, xcodebuild's error lines on failure), install, launch (restarts a running copy), stop, screenshot (PNG; also what the pane can poll for its mirror), the app's own log lines, open a link, light/dark. Taps, typing, swipes and hardware buttons go through idb when it's installed, otherwise a clear error saying what to install. Every command is a fixed argument list run through `env`, never a shell.
+- **`simulator` tool in launchpad-chat:** one tool with an `action` (status, devices, boot, shutdown, build, run, install, launch, stop, screenshot, logs, open_url, appearance, tap, type, swipe, button). Screenshots come back as MCP image content so the bot sees the screen.
+- **Tried for real** through the built `launchpad-chat`: status, run (build + install + launch the phone app on an iPhone 17 Pro), screenshot, logs, tap (refused, no idb), shutdown.
+- **Not done here:** the pane (Frontend), live frames faster than screenshot polling, rotation (neither simctl nor idb has it; the Simulator app's menu does).
+- **Tests:** 15 new (fake runner; parsing, commands, device picking, build-and-run, errors, input, image content, MCP). Suite 729, 0 failures, 3 skips.

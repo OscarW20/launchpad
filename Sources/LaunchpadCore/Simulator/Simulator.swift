@@ -56,7 +56,7 @@ public enum SimulatorError: Error, Equatable, LocalizedError {
         case .noApp(let dir):
             return "The build finished but no .app came out in \(dir)."
         case .inputUnavailable:
-            return "Taps, typing and swipes need idb, which isn't on this Mac. Oscar can install it (brew install facebook/fb/idb-companion, then pip3 install fb-idb). Screenshots, logs, launching and opening links work without it."
+            return "Taps, typing and swipes need idb and its companion, and one of them isn't on this Mac. Oscar can install them (brew install facebook/fb/idb-companion, and pip3 install fb-idb). Screenshots, logs, launching and opening links work without them."
         case .failed(let what, let why):
             return why.isEmpty ? "\(what) failed." : "\(what) failed: \(why)"
         }
@@ -106,7 +106,8 @@ public enum SimulatorCommands {
 
     // idb, for input (simctl has no taps or typing).
     public static func idbTap(_ udid: String, x: Int, y: Int) -> [String] { ["idb", "ui", "tap", "--udid", udid, "\(x)", "\(y)"] }
-    public static func idbText(_ udid: String, text: String) -> [String] { ["idb", "ui", "text", "--udid", udid, text] }
+    /// `--` so text starting with a dash is typed, not read as an option.
+    public static func idbText(_ udid: String, text: String) -> [String] { ["idb", "ui", "text", "--udid", udid, "--", text] }
     public static func idbSwipe(_ udid: String, from: (Int, Int), to: (Int, Int), seconds: Double) -> [String] {
         ["idb", "ui", "swipe", "--udid", udid, "--duration", String(format: "%.2f", seconds),
          "\(from.0)", "\(from.1)", "\(to.0)", "\(to.1)"]
@@ -236,12 +237,37 @@ public final class SimulatorController: @unchecked Sendable {
     let fm: FileManager
     /// Where builds go: one derived-data folder per project.
     public let buildRoot: URL
+    /// A `sandbox-exec` profile every `xcodebuild` runs inside. A project's build scripts are its own code, so the app
+    /// builds in the same sandbox as the bots (`BotSandbox`). Nil: no sandbox (bots, who are already inside one).
+    public let buildSandboxProfile: String?
+    /// How long the Xcode/idb check and the device list are reused (the mirror asks several times a second).
+    public var availabilityLifetime: TimeInterval = 60
+    public var devicesLifetime: TimeInterval = 3
+    let now: @Sendable () -> Date
+
+    private let lock = NSLock()
+    private var cachedAvailability: (Availability, Date)?
+    private var cachedDevices: ([SimDevice], Date)?
 
     public init(buildRoot: URL = FileManager.default.temporaryDirectory.appendingPathComponent("launchpad-simulator"),
-                fileManager: FileManager = .default, run: @escaping Run = SimulatorController.runProcess) {
+                buildSandboxProfile: String? = nil, fileManager: FileManager = .default,
+                now: @escaping @Sendable () -> Date = Date.init, run: @escaping Run = SimulatorController.runProcess) {
         self.buildRoot = buildRoot
+        self.buildSandboxProfile = buildSandboxProfile
         self.fm = fileManager
+        self.now = now
         self.run = run
+    }
+
+    /// Forgets the cached device list (after booting or shutting down, or when the pane wants a fresh look).
+    public func forgetDevices() { lock.lock(); cachedDevices = nil; lock.unlock() }
+    /// Forgets everything cached, including whether Xcode and idb are here (after installing one).
+    public func forgetAll() { lock.lock(); cachedDevices = nil; cachedAvailability = nil; lock.unlock() }
+
+    /// `xcodebuild` (which runs a project's own scripts) inside the build sandbox, when there is one.
+    func sandboxed(_ argv: [String]) -> [String] {
+        guard let profile = buildSandboxProfile else { return argv }
+        return ["sandbox-exec", "-p", profile] + argv
     }
 
     // MARK: Tools on this Mac
@@ -254,11 +280,21 @@ public final class SimulatorController: @unchecked Sendable {
     }
 
     public func availability() -> Availability {
+        lock.lock()
+        if let (a, at) = cachedAvailability, now().timeIntervalSince(at) < availabilityLifetime { lock.unlock(); return a }
+        lock.unlock()
+        let a = checkAvailability()
+        lock.lock(); cachedAvailability = (a, now()); lock.unlock()
+        return a
+    }
+
+    private func checkAvailability() -> Availability {
         #if os(macOS)
         let dir = run(SimulatorCommands.xcodePath, 10)
         let path = dir.output.trimmingCharacters(in: .whitespacesAndNewlines)
         let xcode = dir.ok && path.contains(".app/") && run(SimulatorCommands.simctl(["help"]), 20).ok
-        let idb = run(["idb", "--help"], 10).ok
+        // The client does nothing without its companion (Homebrew), so both must be there.
+        let idb = run(["which", "idb_companion"], 10).ok && run(["idb", "--help"], 10).ok
         return Availability(xcode: xcode, developerDir: path, input: idb)
         #else
         return Availability(xcode: false, developerDir: "", input: false)
@@ -277,9 +313,14 @@ public final class SimulatorController: @unchecked Sendable {
 
     public func devices() throws -> [SimDevice] {
         try requireXcode()
+        lock.lock()
+        if let (d, at) = cachedDevices, now().timeIntervalSince(at) < devicesLifetime { lock.unlock(); return d }
+        lock.unlock()
         let r = run(SimulatorCommands.listDevices, 30)
         guard r.ok else { throw SimulatorError.failed("Listing simulators", r.error.trimmed) }
-        return SimulatorParser.devices(json: r.output)
+        let found = SimulatorParser.devices(json: r.output)
+        lock.lock(); cachedDevices = (found, now()); lock.unlock()
+        return found
     }
 
     /// A device by UDID or name (case-insensitive; "iPhone 17 Pro" picks the newest runtime). Nil: the booted one,
@@ -302,6 +343,7 @@ public final class SimulatorController: @unchecked Sendable {
     @discardableResult
     public func boot(_ query: String?) throws -> SimDevice {
         var d = try device(query)
+        defer { forgetDevices() }
         if !d.isBooted {
             let r = run(SimulatorCommands.boot(d.udid), 120)
             if !r.ok && !r.error.contains("current state: Booted") {
@@ -317,6 +359,7 @@ public final class SimulatorController: @unchecked Sendable {
     public func shutdown(_ query: String?) throws -> SimDevice {
         let d = try device(query)
         guard d.isBooted else { return d }
+        defer { forgetDevices() }
         let r = run(SimulatorCommands.shutdown(d.udid), 60)
         guard r.ok || r.error.contains("current state: Shutdown") else { throw SimulatorError.failed("Shutting down \(d.label)", r.error.trimmed) }
         return d
@@ -336,14 +379,19 @@ public final class SimulatorController: @unchecked Sendable {
         guard let project = SimulatorProject.find(path, fileManager: fm) else { throw SimulatorError.noProject(path) }
         var chosen = scheme?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if chosen.isEmpty {
-            let list = run(SimulatorCommands.listSchemes(project), 120)
+            let list = run(sandboxed(SimulatorCommands.listSchemes(project)), 120)
             guard let first = SimulatorParser.schemes(json: list.output).first else { throw SimulatorError.noScheme(project.path) }
             chosen = first
         }
         let udid = try? self.device(device).udid
         let derived = derivedData(for: project)
-        let r = run(SimulatorCommands.build(project, scheme: chosen, udid: udid, derivedData: derived.path), 1800)
-        guard r.ok else { throw SimulatorError.buildFailed(SimulatorParser.buildErrors(r.output + "\n" + r.error)) }
+        let r = run(sandboxed(SimulatorCommands.build(project, scheme: chosen, udid: udid, derivedData: derived.path)), 1800)
+        guard r.ok else {
+            if buildSandboxProfile != nil, r.error.contains("sandbox_apply") {
+                throw SimulatorError.failed("The build", "macOS wouldn't start it inside the bots' sandbox (\(r.error.trimmed))")
+            }
+            throw SimulatorError.buildFailed(SimulatorParser.buildErrors(r.output + "\n" + r.error))
+        }
         return try builtApp(in: derived.appendingPathComponent("Build/Products/Debug-iphonesimulator"))
     }
 
@@ -477,11 +525,29 @@ public final class SimulatorController: @unchecked Sendable {
 
     // MARK: Running commands
 
+    /// PATH plus where idb and its companion get installed but an app opened from the Dock doesn't look: Homebrew, and
+    /// pip's per-user `~/Library/Python/<version>/bin` (newest version first).
+    public static func searchPath(_ current: String?, home: String = FileManager.default.homeDirectoryForCurrentUser.path,
+                                  fileManager fm: FileManager = .default) -> String {
+        var dirs = (current ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
+        let python = home + "/Library/Python"
+        let versions = ((try? fm.contentsOfDirectory(atPath: python)) ?? [])
+            .filter { $0.first?.isNumber == true }
+            .sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+        for extra in ["/opt/homebrew/bin", "/usr/local/bin"] + versions.map({ "\(python)/\($0)/bin" }) where !dirs.contains(extra) {
+            dirs.append(extra)
+        }
+        return dirs.joined(separator: ":")
+    }
+
     /// Runs a program by name through `/usr/bin/env` (no shell), with a timeout.
     public static let runProcess: Run = { argv, timeout in
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         p.arguments = argv
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = searchPath(env["PATH"])
+        p.environment = env
         p.standardInput = FileHandle.nullDevice
         let out = Pipe(), err = Pipe()
         p.standardOutput = out

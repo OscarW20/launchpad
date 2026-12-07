@@ -1930,3 +1930,10 @@ scripts run with Oscar's access, and a bot that can write to the project could a
 the first Build & Run of each project folder asks: "Build this project with full access?", saying why and to build only trusted projects.
 Agreeing remembers the folder (`SimulatorTrust`, kept in the app's own settings, not a file bots can write). This is a stopgap: a script added
 after the first build isn't caught. Not tried in the running app.
+
+### Simulator: review fixes (2026-12-07)
+- **Pane builds are sandboxed.** The pane's Build & Run now runs `xcodebuild` (which runs a project's own build scripts) inside the same kernel sandbox as the bots, so a script slipped into a project can't write Launchpad's control files, its source, or places that run code later. The "build with full access?" prompt now only appears on a Mac without `sandbox-exec`.
+- **Mirror is lighter.** The Xcode/idb check is reused for a minute and the device list for 3 seconds (forgotten after boot and shutdown), so a frame is one screenshot instead of five programs.
+- **idb is found** in Homebrew's folder and pip's `~/Library/Python/<version>/bin`, which an app opened from the Dock doesn't have on its PATH. Taps count as available only when the companion is there too.
+- **Typed text** goes after `--`, so text starting with a dash is typed rather than read as an option.
+- **Tests:** 4 new; suite 733, 0 failures, 3 skips. Not run: a sandboxed `xcodebuild` from the app (`sandbox-exec` can't start inside a bot), and projects with Swift packages under it.

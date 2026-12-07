@@ -34,7 +34,7 @@ public struct SimulatorTool {
             guard a.xcode else { throw SimulatorError.xcodeMissing }
             let booted = try controller.devices().filter(\.isBooted).map(\.label)
             return done("Xcode: \(a.developerDir). Running: \(booted.isEmpty ? "none" : booted.joined(separator: ", ")). "
-                        + (a.input ? "Taps and typing: available (idb)." : "Taps and typing: not available (idb isn't installed); screenshots, logs, launch and open_url work."))
+                        + (a.input ? "Taps and typing: available (idb)." : "Taps and typing: not available (idb or its companion isn't installed); screenshots, logs, launch and open_url work."))
         case "devices":
             let all = try controller.devices()
             guard !all.isEmpty else { throw SimulatorError.noDevices }

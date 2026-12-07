@@ -39,7 +39,12 @@ final class SimulatorCenter {
     private(set) var frame: NSImage?
     private(set) var lastApp: SimulatorController.BuiltApp?
 
-    private let controller = SimulatorController()
+    /// Builds run a project's own scripts, so they go inside the same kernel sandbox as the bots (no writes to Launchpad's
+    /// control files, its source, or places that run code later).
+    private let controller = SimulatorController(buildSandboxProfile: BotSandbox.available
+        ? BotSandbox(launchpadRoot: LaunchpadPaths.default.root.path).profile() : nil)
+    /// False only on a Mac without `sandbox-exec`; then the first build of each project asks first.
+    var buildsSandboxed: Bool { controller.buildSandboxProfile != nil }
     private var mirror: Task<Void, Never>?
 
     init() {
@@ -217,7 +222,7 @@ struct SimulatorPane: View {
         HStack(spacing: 6) {
             Button("Boot") { center.boot() }.disabled(booted || center.status.isBusy || center.selected == nil)
             Button("Build & Run") {
-                if SimulatorTrust.isTrusted(center.projectPath) { center.buildAndRun() } else { confirmBuild = true }
+                if center.buildsSandboxed || SimulatorTrust.isTrusted(center.projectPath) { center.buildAndRun() } else { confirmBuild = true }
             }
             .buttonStyle(PillButtonStyle()).disabled(center.status.isBusy || center.selected == nil)
             .confirmationDialog("Build this project with full access?", isPresented: $confirmBuild, titleVisibility: .visible) {
@@ -312,8 +317,8 @@ struct SimulatorPane: View {
     }
 }
 
-/// Project folders you've agreed to build from the pane. A stopgap until the pane's builds run in the bots' sandbox: building runs a
-/// project's own scripts with your access, so the first build of each folder asks.
+/// Project folders you've agreed to build from the pane. Only used when `sandbox-exec` is missing: then building runs a project's
+/// own scripts with your access, so the first build of each folder asks.
 enum SimulatorTrust {
     private static let key = "simulatorTrustedProjects"
 

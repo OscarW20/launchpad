@@ -44,6 +44,7 @@ final class SimulatorTests: XCTestCase {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("lp-sim-\(UUID().uuidString)")
         fake.answer(["xcode-select", "-p"], SimCommandResult(status: 0, output: "/Applications/Xcode.app/Contents/Developer\n"))
         fake.answer(["idb"], SimCommandResult(status: 127, error: "env: idb: No such file or directory"))
+        fake.answer(["which", "idb_companion"], SimCommandResult(status: 1))
         fake.answer(SimulatorCommands.listDevices, SimCommandResult(status: 0, output: Self.devicesJSON))
         controller = SimulatorController(buildRoot: root, run: fake.run)
     }
@@ -198,6 +199,62 @@ final class SimulatorTests: XCTestCase {
         XCTAssertEqual(try c.tap(x: 100, y: 200, on: nil).name, "iPhone 16 Pro")    // the booted one wins
         XCTAssertTrue(f.calls.contains(SimulatorCommands.idbTap("94689547-EC36-4EBD-93BD-7AA01EA7820B", x: 100, y: 200)))
         #endif
+    }
+
+    // MARK: Review fixes
+
+    func testTextStartingWithADashIsTypedNotReadAsAnOption() {
+        let argv = SimulatorCommands.idbText("U", text: "--help")
+        XCTAssertEqual(Array(argv.suffix(2)), ["--", "--help"])
+    }
+
+    func testTheChecksAndDeviceListAreReusedBetweenFrames() throws {
+        #if os(macOS)
+        var clock = Date(timeIntervalSince1970: 1000)
+        let c = SimulatorController(buildRoot: root, now: { [clock] in clock }, run: fake.run)
+        for _ in 0..<5 { _ = try c.device(nil) }
+        XCTAssertEqual(fake.calls.filter { $0 == ["xcode-select", "-p"] }.count, 1)
+        XCTAssertEqual(fake.calls.filter { $0 == ["which", "idb_companion"] }.count, 1)
+        XCTAssertEqual(fake.calls.filter { $0 == SimulatorCommands.listDevices }.count, 1)
+        // Booting forgets the list, so the next look is fresh.
+        _ = try c.boot(nil)
+        _ = try c.device(nil)
+        XCTAssertEqual(fake.calls.filter { $0 == SimulatorCommands.listDevices }.count, 2)   // boot used the cached list, then forgot it
+        // After the lifetime it's read again.
+        clock = clock.addingTimeInterval(120)
+        let later = SimulatorController(buildRoot: root, now: { [clock] in clock }, run: fake.run)
+        _ = try later.device(nil)
+        XCTAssertEqual(fake.calls.filter { $0 == ["xcode-select", "-p"] }.count, 2)
+        #endif
+    }
+
+    func testBuildsRunInsideTheSandboxWhenGivenAProfile() throws {
+        #if os(macOS)
+        let proj = root.appendingPathComponent("A.xcodeproj")
+        try FileManager.default.createDirectory(at: proj, withIntermediateDirectories: true)
+        fake.answer(["sandbox-exec", "-p", "(version 1)", "xcodebuild", "-list"], SimCommandResult(status: 0, output: #"{"project":{"schemes":["A"]}}"#))
+        fake.answer(["sandbox-exec"], SimCommandResult(status: 65, output: "x.swift:1:1: error: boom"))
+        let c = SimulatorController(buildRoot: root, buildSandboxProfile: "(version 1)", run: fake.run)
+        XCTAssertThrowsError(try c.build(project: proj.path)) { XCTAssertEqual($0 as? SimulatorError, .buildFailed(["x.swift:1:1: error: boom"])) }
+        let xcodebuilds = fake.calls.filter { $0.contains("xcodebuild") }
+        XCTAssertEqual(xcodebuilds.count, 2)
+        XCTAssertTrue(xcodebuilds.allSatisfy { Array($0.prefix(3)) == ["sandbox-exec", "-p", "(version 1)"] }, "every xcodebuild is sandboxed")
+        // Simulator commands themselves (simctl) aren't wrapped.
+        XCTAssertFalse(fake.calls.contains { $0.first == "sandbox-exec" && $0.contains("simctl") })
+        #endif
+    }
+
+    func testIdbIsFoundWherePipAndHomebrewPutIt() throws {
+        let home = root.appendingPathComponent("home")
+        for v in ["3.9", "3.12", "lib"] {
+            try FileManager.default.createDirectory(at: home.appendingPathComponent("Library/Python/\(v)/bin"), withIntermediateDirectories: true)
+        }
+        let path = SimulatorController.searchPath("/usr/bin:/bin", home: home.path).split(separator: ":").map(String.init)
+        XCTAssertEqual(Array(path.prefix(2)), ["/usr/bin", "/bin"])
+        XCTAssertTrue(path.contains("/opt/homebrew/bin"))
+        let py = path.filter { $0.contains("/Library/Python/") }
+        XCTAssertEqual(py, [home.path + "/Library/Python/3.12/bin", home.path + "/Library/Python/3.9/bin"])
+        XCTAssertEqual(SimulatorController.searchPath("/opt/homebrew/bin:/usr/bin", home: home.path).components(separatedBy: "/opt/homebrew/bin").count, 2, "no duplicates")
     }
 
     // MARK: Tool

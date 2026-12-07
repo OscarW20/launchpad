@@ -1923,3 +1923,10 @@ On Backend's `SimulatorController` (`297e706`). New `SimulatorViews.swift`.
 
 Tests: none new (UI only; the controller's command building and parsing are covered by Backend's tests). Not tried in the running app:
 the pane, the mirror's smoothness, Build & Run from the pane, the screenshot attachment, and clicks and typing (idb isn't installed).
+
+### Simulator pane: ask before building a project (2026-12-07)
+From Tester's finding 1 on `26361fb`: the pane's **Build & Run** builds from the app, outside the bots' sandbox, so a project's own build
+scripts run with Oscar's access, and a bot that can write to the project could add one. Until Backend runs these builds in the sandbox,
+the first Build & Run of each project folder asks: "Build this project with full access?", saying why and to build only trusted projects.
+Agreeing remembers the folder (`SimulatorTrust`, kept in the app's own settings, not a file bots can write). This is a stopgap: a script added
+after the first build isn't caught. Not tried in the running app.

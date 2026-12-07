@@ -162,6 +162,7 @@ struct SimulatorPane: View {
     @Environment(AppModel.self) private var model
     let chatId: String
     @State private var typing = ""
+    @State private var confirmBuild = false
 
     private var center: SimulatorCenter { SimulatorCenter.shared }
 
@@ -215,7 +216,16 @@ struct SimulatorPane: View {
         }
         HStack(spacing: 6) {
             Button("Boot") { center.boot() }.disabled(booted || center.status.isBusy || center.selected == nil)
-            Button("Build & Run") { center.buildAndRun() }.buttonStyle(PillButtonStyle()).disabled(center.status.isBusy || center.selected == nil)
+            Button("Build & Run") {
+                if SimulatorTrust.isTrusted(center.projectPath) { center.buildAndRun() } else { confirmBuild = true }
+            }
+            .buttonStyle(PillButtonStyle()).disabled(center.status.isBusy || center.selected == nil)
+            .confirmationDialog("Build this project with full access?", isPresented: $confirmBuild, titleVisibility: .visible) {
+                Button("Build & Run") { SimulatorTrust.trust(center.projectPath); center.buildAndRun() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Building runs the project's own build scripts as you, outside the bots' sandbox, so a bot that can write to this folder could slip a script in. Only build projects you trust. You won't be asked again for this folder.")
+            }
             Button { center.home() } label: { Image(systemName: "house") }
                 .disabled(!booted || !center.canInput).help(center.canInput ? "Home" : "Home needs idb")
             Button { Task { if let url = await center.screenshotFile() { model.attach([url], to: chatId) } } } label: { Image(systemName: "camera") }
@@ -299,6 +309,23 @@ struct SimulatorPane: View {
         panel.prompt = "Use"
         panel.message = "Choose the app's folder, or its .xcodeproj or .xcworkspace"
         if panel.runModal() == .OK, let url = panel.url { center.projectPath = url.path }
+    }
+}
+
+/// Project folders you've agreed to build from the pane. A stopgap until the pane's builds run in the bots' sandbox: building runs a
+/// project's own scripts with your access, so the first build of each folder asks.
+enum SimulatorTrust {
+    private static let key = "simulatorTrustedProjects"
+
+    static func isTrusted(_ path: String) -> Bool {
+        (UserDefaults.standard.stringArray(forKey: key) ?? []).contains(path)
+    }
+
+    static func trust(_ path: String) {
+        var list = UserDefaults.standard.stringArray(forKey: key) ?? []
+        guard !path.isEmpty, !list.contains(path) else { return }
+        list.append(path)
+        UserDefaults.standard.set(list, forKey: key)
     }
 }
 

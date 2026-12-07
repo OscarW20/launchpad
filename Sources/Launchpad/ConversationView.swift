@@ -144,6 +144,7 @@ struct ConversationHeader: View {
     @ViewBuilder private func actions(_ chat: ChatMeta?) -> some View {
         if let chat {
             HStack(spacing: Theme.Space.s) {
+                if !poppedOut { SimulatorToggle() }
                 ThreadMenu(chatId: chatId)
                 if chat.kind == .group, let group = model.group(chat.groupId) {
                     Button { model.summaryGroupId = group.id } label: { Label("Group Summary", systemImage: "doc.text") }

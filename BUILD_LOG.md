@@ -1906,3 +1906,20 @@ scrolling up and back, and relaunching into a long chat.
 - **Tried for real** through the built `launchpad-chat`: status, run (build + install + launch the phone app on an iPhone 17 Pro), screenshot, logs, tap (refused, no idb), shutdown.
 - **Not done here:** the pane (Frontend), live frames faster than screenshot polling, rotation (neither simctl nor idb has it; the Simulator app's menu does).
 - **Tests:** 15 new (fake runner; parsing, commands, device picking, build-and-run, errors, input, image content, MCP). Suite 729, 0 failures, 3 skips.
+
+### Simulator pane beside the chat (2026-12-07)
+On Backend's `SimulatorController` (`297e706`). New `SimulatorViews.swift`.
+- An **iPhone** button in the chat header opens a pane to the right of the conversation (not in popped-out chat windows). macOS won't let us
+  embed the Simulator app's window, so the pane is a live mirror: a screenshot of the booted device about twice a second.
+- **Controls**: a device picker (available simulators, "· on" when booted), the app's project folder with **Choose…** (a folder,
+  `.xcodeproj` or `.xcworkspace`; remembered), **Boot**, **Build & Run** (build, install and launch through `buildAndRun`), **Home**,
+  **Screenshot** (saves a PNG and attaches it to your message, so you can send it to Tester) and **Stop** (shuts the device down).
+  A status line reads Booting…, Building…, Installing…, Running · bundle id, Stopped, or the error text from the controller.
+- **Clicks and typing**: a click on the mirror becomes a tap at that point on the device (pixels to points at 3× for large screens, 2×
+  otherwise), and a "Type into the app" field sends text. Both need idb; without it the pane says so, with the two Terminal commands,
+  and Home and clicks are disabled. Swipes aren't wired in the pane.
+- **Not possible**: Rotate (Xcode's tools can't rotate a simulator; the status line's help says so). Without Xcode the pane says how to fix it.
+- Every command runs off the main thread through the controller, which never runs a shell.
+
+Tests: none new (UI only; the controller's command building and parsing are covered by Backend's tests). Not tried in the running app:
+the pane, the mirror's smoothness, Build & Run from the pane, the screenshot attachment, and clicks and typing (idb isn't installed).

@@ -121,7 +121,13 @@ struct RootView: View {
         switch model.section {
         case .chats:
             if let id = model.selectedChatId, model.chat(id) != nil {
-                ConversationView(chatId: id).id(id)
+                HStack(spacing: 0) {
+                    ConversationView(chatId: id).id(id)
+                    if SimulatorCenter.shared.paneOpen {
+                        Rectangle().fill(Theme.line).frame(width: 1)
+                        SimulatorPane(chatId: id)
+                    }
+                }
             } else {
                 EmptyDetail(
                     symbol: "bubble.left.and.bubble.right",

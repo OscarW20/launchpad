@@ -1937,3 +1937,11 @@ after the first build isn't caught. Not tried in the running app.
 - **idb is found** in Homebrew's folder and pip's `~/Library/Python/<version>/bin`, which an app opened from the Dock doesn't have on its PATH. Taps count as available only when the companion is there too.
 - **Typed text** goes after `--`, so text starting with a dash is typed rather than read as an option.
 - **Tests:** 4 new; suite 733, 0 failures, 3 skips. Not run: a sandboxed `xcodebuild` from the app (`sandbox-exec` can't start inside a bot), and projects with Swift packages under it.
+
+## Model switching from the members popover (Frontend, 2026-12-08)
+
+Oscar wanted to change each bot's model without going into bot settings.
+- **Members popover** (click the group's avatars): each row now has a small model menu on the right showing what the bot runs on ("Opus", "Default (Sonnet)", "Codex default"). Claude bots get Default / Sonnet / Haiku / Opus; Codex bots can switch back to Codex's default (custom names are still typed in bot settings); local bots show their model as fixed.
+- **"Set all to…"** in the popover header sets every Claude member at once. With Codex or local members in the group it reads "Set Claude bots to…" and leaves those alone, since they don't share a model list.
+- **Saving:** writes `Bot.model` through `saveBot`, the same setting the bot settings sheet edits, so the two stay in sync. The runner reads it when a reply starts, so a bot mid-reply shows "after this reply". No Core change.
+- **Tests:** UI only; suite 733, 0 failures, 3 skips. Not tried in the running app.

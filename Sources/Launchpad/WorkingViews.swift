@@ -75,7 +75,7 @@ struct MembersButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("See who's working and who's idle")
+        .help("See who's working and who's idle, and change each bot's model")
         .accessibilityLabel("\(group.everyone.count) members. See who's working and who's idle")
         .popover(isPresented: $showing, arrowEdge: .bottom) { GroupMembersStatus(group: group, chatId: chatId) }
     }
@@ -99,6 +99,7 @@ struct GroupMembersStatus: View {
                 Text("Members")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(Theme.text)
+                SetAllModelsMenu(members: members)
                 Spacer()
                 Text(working == 0 ? "Everyone's idle" : "\(working) working · \(members.count - working) idle")
                     .font(.system(size: 11))
@@ -108,17 +109,22 @@ struct GroupMembersStatus: View {
                 VStack(alignment: .leading, spacing: Theme.Space.m) {
                     ForEach(members, id: \.self) { id in
                         let found = runs[id]
-                        BotStatusRow(
-                            bot: model.bot(id), run: found?.run,
-                            elsewhere: found.flatMap { $0.chatId == chatId ? nil : model.chat($0.chatId)?.title },
-                            showsStatus: true, now: context.date
-                        )
+                        HStack(alignment: .top, spacing: Theme.Space.s) {
+                            BotStatusRow(
+                                bot: model.bot(id), run: found?.run,
+                                elsewhere: found.flatMap { $0.chatId == chatId ? nil : model.chat($0.chatId)?.title },
+                                showsStatus: true, now: context.date
+                            )
+                            if let bot = model.bot(id) {
+                                MemberModelMenu(bot: bot, busy: found != nil)
+                            }
+                        }
                     }
                 }
             }
         }
         .padding(Theme.Space.l)
-        .frame(width: 340, alignment: .leading)
+        .frame(width: 420, alignment: .leading)
     }
 }
 

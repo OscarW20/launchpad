@@ -599,15 +599,22 @@ struct BotDetailView: View {
                                 Text("No connectors yet. Add MCP servers on the Connectors page.").foregroundStyle(Theme.secondary)
                             }
                             ForEach(model.connectors) { c in
-                                Toggle(c.name, isOn: Binding(
+                                Toggle(isOn: Binding(
                                     get: { model.bot(botId)?.connectors.contains(c.id) ?? false },
                                     set: { _ in model.toggle(connector: c.id, for: botId) }
-                                ))
+                                )) {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(c.name)
+                                        if let note = RoleToolDefaults.weightNote(for: c.id) {
+                                            Text(note).font(.caption).foregroundStyle(Theme.secondary)
+                                        }
+                                    }
+                                }
                             }
                         } header: {
-                            Text("Connectors")
+                            Text("Tools and apps")
                         } footer: {
-                            Text("Only the connectors turned on here (or for its groups) are available to this bot.")
+                            Text("Only the apps turned on here (or for its groups) are available to this bot. Each one lists its tools on every turn, so leave off what this bot doesn't use. A change applies from its next run. Undo the role defaults for the whole team in Settings.")
                         }
                         PermissionsSection(bot: binding, removedAlways: $removedAlways)
                         LockDownSection(bot: binding)

@@ -141,6 +141,8 @@ struct SettingsView: View {
 
             TeamContextSettingsSection()
 
+            RoleToolDefaultsSection()
+
             RunLimitSettingsSection()
 
             TeamNotesSection()

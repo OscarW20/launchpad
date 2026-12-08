@@ -325,4 +325,44 @@ struct InstructionLengthNotice: View {
         }
     }
 }
+
+/// The one-time role defaults (each standard role keeps only the heavy apps it uses): what changed, and Undo.
+struct RoleToolDefaultsSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var record: RoleToolDefaultsRecord?
+    @State private var result: String?
+
+    var body: some View {
+        Section {
+            if let record {
+                if record.isUndone {
+                    LabeledContent("Role defaults") { Text("Undone").foregroundStyle(Theme.secondary) }
+                    Button("Apply Role Defaults Again") { run { model.applyRoleToolDefaults() } }
+                } else {
+                    LabeledContent("Role defaults") {
+                        Text("Applied to \(record.botCount) bot\(record.botCount == 1 ? "" : "s")").foregroundStyle(Theme.secondary)
+                    }
+                    Button("Undo Role Defaults") { run { model.undoRoleToolDefaults() } }
+                }
+            } else {
+                Text("Not applied yet. They apply once, the next time Launchpad opens after this update.")
+                    .foregroundStyle(Theme.secondary)
+            }
+            if let result {
+                Text(result).font(.caption).foregroundStyle(Theme.secondary)
+            }
+        } header: {
+            Text("Tools and apps")
+        } footer: {
+            Text("Every app a bot has switched on lists its tools on every turn. Role defaults turned off GitHub, Vercel, Playwright and Supabase for bots that don't use them (for example only Backend keeps Supabase). Undo puts them back, except any you've since changed by hand. Change one bot in its own settings.")
+        }
+        .onAppear { record = model.roleToolDefaultsRecord }
+    }
+
+    private func run(_ action: () -> Int) {
+        let n = action()
+        record = model.roleToolDefaultsRecord
+        result = n == 0 ? "Nothing needed changing." : "Changed \(n) bot\(n == 1 ? "" : "s"). Each applies from its next run."
+    }
+}
 #endif

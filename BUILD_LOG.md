@@ -1993,3 +1993,10 @@ Controls for Backend's narrower group context (34fd8ec).
 - **Once, and undoable:** applied once at launch; what it removed from each bot is saved in `role-tool-defaults.json` (data folder). `undo()` puts it back (skipping anything turned on again by hand and bots that were deleted), and an undo sticks until you apply it again on purpose. For the Settings list: `RoleToolDefaults.weightNote(for:)` gives a one-line size note per app; the app has `roleToolDefaultsRecord`, `undoRoleToolDefaults()` and `applyRoleToolDefaults()`.
 - **Dry run on the real team (read only):** 47 of 51 bots change; heavy-app loads per turn across the team drop from 190 to 72.
 - **Tests:** 10 new. Suite 767, 0 failures, 3 skips. Not tried in the running app; a real token count is still Tester's.
+
+## Tools and apps UI (Frontend, 2026-12-08)
+
+UI for Backend's role defaults (744a224).
+- **Bot editor › Tools and apps** (was Connectors): the same per-app switches, now with a one-line size note under GitHub, Vercel, Supabase and Playwright (`RoleToolDefaults.weightNote`, tool counts not tokens).
+- **Settings › Tools and apps:** says whether the role defaults were applied and to how many bots, with **Undo Role Defaults** (and **Apply Role Defaults Again** after an undo). Shows how many bots changed.
+- **Tests:** UI only; suite 767, 0 failures, 3 skips. Not tried in the running app, nor against the real migration.

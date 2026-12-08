@@ -17,6 +17,11 @@ final class Updater {
     private(set) var status: UpdateStatus?
     private(set) var checking = false
     private(set) var lastChecked: Date?
+    /// Why checking for updates isn't working, shown as "Can't check for updates" instead of hiding the button.
+    /// Cleared by the next check that works. A single "couldn't reach GitHub" from a background check isn't shown
+    /// (Wi-Fi blips); two in a row are.
+    private(set) var problem: String?
+    private var unreachableStreak = 0
     /// The current step of an update that's running ("Building Launchpad 0.1.0 (48)"); nil when none is.
     private(set) var progress: String?
     /// Why the last update failed, and the end of its build output.
@@ -43,6 +48,9 @@ final class Updater {
     var showsButton: Bool {
         isUpdating || failure != nil || finished != nil || status?.isAvailable == true
     }
+
+    /// Show "Can't check for updates" in the toolbar: checks are failing and there's nothing else to show there.
+    var showsProblem: Bool { !showsButton && problem != nil }
 
     /// A quiet check now, every 15 minutes, and whenever you come back to Launchpad (at most every few minutes).
     func start() {
@@ -71,7 +79,15 @@ final class Updater {
             let result = await Task.detached(priority: .utility) { UpdateCheck().check(stamp: stamp) }.value
             checking = false
             lastChecked = Date()
-            if case .cantCheck = result, quiet { return }
+            if case .cantCheck(let reason) = result {
+                let unreachable = reason.hasPrefix("Couldn't reach GitHub")
+                unreachableStreak = unreachable ? unreachableStreak + 1 : 0
+                if !quiet || !unreachable || unreachableStreak >= 2 { problem = reason }
+                if quiet { return }
+            } else {
+                problem = nil
+                unreachableStreak = 0
+            }
             status = result
         }
     }
@@ -176,6 +192,17 @@ struct UpdateToolbarButton: View {
                     UpdatePopover { showing = false }
                         .environment(model)
                 }
+        } else if updater.showsProblem {
+            Button { showing.toggle() } label: {
+                Label("Can't check for updates", systemImage: "exclamationmark.circle")
+                    .foregroundStyle(Theme.secondary)
+            }
+            .buttonStyle(PillButtonStyle(kind: .plain))
+            .controlSize(.small)
+            .fixedSize()
+            .help("Launchpad can't check for updates. Click to see why")
+            .accessibilityLabel("Can't check for updates. Click to see why")
+            .popover(isPresented: $showing, arrowEdge: .bottom) { UpdateProblemPopover() }
         }
     }
 
@@ -211,6 +238,35 @@ struct UpdateToolbarButton: View {
             return count == 1 ? "1 update available. Click to see what's new" : "\(count) updates available. Click to see what's new"
         }
         return "Update Launchpad"
+    }
+}
+
+/// What "Can't check for updates" opens: the reason, and Try again.
+struct UpdateProblemPopover: View {
+    var body: some View {
+        let updater = Updater.shared
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            Text("Can't check for updates")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Theme.text)
+            Text(updater.problem ?? "The last check worked. Launchpad keeps checking every 15 minutes.")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            if let checked = updater.lastChecked {
+                Text("Last tried at \(checked.formatted(date: .omitted, time: .shortened))")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.secondary)
+            }
+            HStack(spacing: Theme.Space.s) {
+                Button("Try again") { updater.check(quiet: false) }
+                    .disabled(updater.checking || updater.isUpdating)
+                if updater.checking { ProgressView().controlSize(.small) }
+            }
+        }
+        .padding(Theme.Space.l)
+        .frame(width: 320, alignment: .leading)
     }
 }
 
@@ -373,7 +429,7 @@ struct UpdateSettingsRows: View {
             WhatsNewList(count: count, subjects: subjects)
         }
         HStack {
-            Button("Check for Updates") { updater.check(quiet: false) }
+            Button(updater.problem == nil ? "Check for Updates" : "Try Again") { updater.check(quiet: false) }
                 .disabled(updater.checking || updater.isUpdating)
             if updater.status?.isAvailable == true {
                 Button("Update Now") { updater.requestUpdate(model: model) }
@@ -386,6 +442,7 @@ struct UpdateSettingsRows: View {
         if let step = updater.progress { return "Updating: \(step)" }
         if let failure = updater.failure { return "The last update didn't finish. \(failure.reason)" }
         if updater.checking { return "Checking…" }
+        if let problem = updater.problem { return "Can't check for updates. \(problem)" }
         guard let status = updater.status else {
             return updater.lastChecked == nil ? "Not checked yet" : "Couldn't check just now"
         }

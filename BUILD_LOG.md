@@ -1950,3 +1950,11 @@ Oscar wanted to change each bot's model without going into bot settings.
 - **Cause:** not a refusal. Run against the real checkout and installed build, `UpdateCheck` (fetch included) answered "1 update available"; the checkout's local config has only branch tracking, the remote and core keys, nothing the safety check refuses, and the remote is trusted. The commit had landed minutes earlier, and while the app stays in front it only checked every 3 hours (coming back to it re-checks after 10 minutes).
 - **Change:** the in-app check now runs every 15 minutes (one `git fetch`). Frontend is making a failed check visible instead of silent.
 - **Tests:** 1 new (keys that worktrees, `git push -u` and `gh` write locally never trip the git-config safety check). Suite 734, 0 failures, 3 skips.
+
+## "Can't check for updates" instead of a hidden button (Frontend, 2026-12-08)
+
+A failed update check used to hide the toolbar button silently.
+- **Toolbar:** when checks fail and there's no update to show, a grey "Can't check for updates" pill sits where Update would. It opens the reason (selectable), when it last tried, and **Try again**.
+- **Settings › Updates:** shows "Can't check for updates." plus the same reason, and the button reads **Try Again**.
+- **Noise:** a single "Couldn't reach GitHub" from a background check isn't shown (Wi-Fi blips); two in a row are. Any other reason shows at once, as does any failure from a check you asked for. The next check that works clears it. A good earlier answer (an update available) still wins the toolbar spot.
+- **Tests:** UI only; suite 734, 0 failures, 3 skips. Not tried in the running app.

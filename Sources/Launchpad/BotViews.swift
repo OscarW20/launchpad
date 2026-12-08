@@ -129,6 +129,7 @@ struct BotFormSections: View {
         }
 
         if bot.engine.isAgent {
+            InstructionLengthNotice(botId: bot.id)
             BackupSection(bot: $bot)
             Section {
                 Picker("Permission", selection: $bot.permission) {

@@ -139,6 +139,8 @@ struct SettingsView: View {
 
             ContextSettingsSection()
 
+            TeamContextSettingsSection()
+
             RunLimitSettingsSection()
 
             TeamNotesSection()

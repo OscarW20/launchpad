@@ -1974,3 +1974,10 @@ Where tokens go is in the shared workspace (`token-baseline.md`). The big fixed 
 - `InstructionAudit` flags a `CLAUDE.md` over 200 lines or a `MEMORY.md` over 8,000 characters (no UI yet).
 - **Not done:** per-role MCP defaults (needs Oscar), protecting `HANDOFF.md` from deletion, trimming bots' own `MEMORY.md`, and a measured before/after run. The saving is estimated from character counts, not engine token counts.
 - **Tests:** 13 new; suite 751, 0 failures, 3 skips.
+
+## Token-use settings UI (Frontend, 2026-12-08)
+
+Controls for Backend's narrower group context (34fd8ec).
+- **Settings › Team context:** steppers for how many messages a teammate sees (default 6) and the lead sees (12), the character cut for long messages (1500), and how many turns before a bot starts a fresh session (12; 0 never). Reset to defaults. Saves to `context-budget.json`; values are clamped the same way as when read.
+- **Bot editor › Token use:** appears only when a bot's CLAUDE.md is over 200 lines or its MEMORY.md over 8k characters (`InstructionAudit`).
+- **Tests:** UI only; suite 751, 0 failures, 3 skips. Not tried in the running app.

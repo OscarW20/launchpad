@@ -252,4 +252,77 @@ struct RunLimitSettingsSection: View {
         }
     }
 }
+
+/// How much of the team's conversation a bot is shown on a group turn. Fewer messages means fewer tokens per turn.
+struct TeamContextSettingsSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var budget = ContextBudget()
+    @State private var loaded = false
+
+    var body: some View {
+        Section {
+            Stepper(value: binding(\.memberMessages), in: 2...40) {
+                Text("A teammate sees the last \(budget.memberMessages) messages")
+            }
+            Stepper(value: binding(\.leadMessages), in: 2...40) {
+                Text("The lead sees the last \(budget.leadMessages) messages")
+            }
+            Stepper(value: binding(\.messageChars), in: 300...20_000, step: 300) {
+                Text("A long message is cut at \(budget.messageChars) characters")
+            }
+            Stepper(value: Binding(get: { budget.sessionTurns }, set: { v in update { $0.sessionTurns = v } }), in: 0...200) {
+                Text(budget.sessionTurns == 0 ? "A bot keeps one session for a whole run" : "A bot starts fresh after \(budget.sessionTurns) turns in a run")
+            }
+            Button("Reset to defaults") { save(ContextBudget()) }
+                .disabled(budget == ContextBudget())
+        } header: {
+            Text("Team context")
+        } footer: {
+            Text("Every bot is billed for everything it reads, every turn. Your latest message, anything that names the bot and the hand-off are always included, and the group's HANDOFF.md carries the rest. Starting fresh is safe: the bot picks up from that file. Set it to 0 to never start fresh.")
+        }
+        .onAppear {
+            if !loaded { budget = ContextBudgetStore(paths: model.paths).load(); loaded = true }
+        }
+    }
+
+    private func binding(_ key: WritableKeyPath<ContextBudget, Int>) -> Binding<Int> {
+        Binding(get: { budget[keyPath: key] }, set: { v in update { $0[keyPath: key] = v } })
+    }
+
+    private func update(_ change: (inout ContextBudget) -> Void) {
+        var next = budget
+        change(&next)
+        // Round-trips through the initialiser so values are clamped the same way they are when read.
+        save(ContextBudget(memberMessages: next.memberMessages, leadMessages: next.leadMessages,
+                           messageChars: next.messageChars, sessionTurns: next.sessionTurns))
+    }
+
+    private func save(_ next: ContextBudget) {
+        budget = next
+        do { try ContextBudgetStore(paths: model.paths).save(next) } catch {
+            model.alertMessage = "Couldn't save the setting: \(error.localizedDescription)"
+        }
+    }
+}
+
+/// Warns in a bot's editor when its standing instructions are long, since they're read on every turn.
+struct InstructionLengthNotice: View {
+    @Environment(AppModel.self) private var model
+    let botId: String
+
+    var body: some View {
+        let warnings = InstructionAudit.warnings(botDir: model.paths.botDir(botId))
+        if !warnings.isEmpty {
+            Section {
+                ForEach(warnings, id: \.self) { line in
+                    Label(line, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(Theme.warning)
+                }
+            } header: {
+                Text("Token use")
+            }
+        }
+    }
+}
 #endif

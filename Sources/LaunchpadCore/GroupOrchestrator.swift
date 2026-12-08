@@ -277,6 +277,15 @@ public final class GroupOrchestrator: @unchecked Sendable {
         return ids.compactMap { bots[$0] }
     }
 
+    /// Bots @mentioned in answers to you, waiting for `drive` to run them (only `drive` reads it, one turn at a time).
+    private var handedOnInAnswers: [String] = []
+
+    /// Takes what answers to you handed on, adding it to `next` (no repeats).
+    private func takeHandedOn(into next: inout [String]) {
+        for id in handedOnInAnswers where !next.contains(id) { next.append(id) }
+        handedOnInAnswers = []
+    }
+
     /// Answers anything you wrote mid-run. Returns an outcome only if the group has to stop.
     private func answerYou() async -> GroupOutcome? {
         // Keep going until nothing you wrote is waiting (you may write again while a bot answers).
@@ -286,6 +295,11 @@ public final class GroupOrchestrator: @unchecked Sendable {
             for bot in addressees(of: waiting) {
                 let r = await turn(bot, .fromYou)
                 if let stop = outcome(of: r) { return stop }
+                // Work handed on in the answer joins the queue (it used to be dropped, so the team sat waiting).
+                for id in GroupPlan.mentions(in: r.text, group: group, bots: bots, speaker: r.botId)
+                where id != group.lead && !handedOnInAnswers.contains(id) {
+                    handedOnInAnswers.append(id)
+                }
             }
         }
     }
@@ -354,6 +368,7 @@ public final class GroupOrchestrator: @unchecked Sendable {
             if let stop = outcome(of: reply) { return stop }
             if let stop = await answerYou() { return stop }
             var next = GroupPlan.mentions(in: reply.text, group: group, bots: bots, speaker: speaker.id)
+            takeHandedOn(into: &next)
             let isLead = speaker.id == group.lead
             if isLead {
                 next.removeAll { $0 == group.lead }
@@ -414,6 +429,7 @@ public final class GroupOrchestrator: @unchecked Sendable {
                         next.append(id)
                     }
                 }
+                takeHandedOn(into: &next)
                 handedBy = replies.last?.botId ?? handedBy
                 parallel = false
             }

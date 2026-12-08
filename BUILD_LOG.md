@@ -1958,3 +1958,8 @@ A failed update check used to hide the toolbar button silently.
 - **Settings › Updates:** shows "Can't check for updates." plus the same reason, and the button reads **Try Again**.
 - **Noise:** a single "Couldn't reach GitHub" from a background check isn't shown (Wi-Fi blips); two in a row are. Any other reason shows at once, as does any failure from a check you asked for. The next check that works clears it. A good earlier answer (an update available) still wins the toolbar spot.
 - **Tests:** UI only; suite 734, 0 failures, 3 skips. Not tried in the running app.
+
+### Groups: work handed on while answering you mid-run is no longer dropped (2026-12-08)
+- **Cause:** when you write while a group is working, the bot you address (or the lead) answers you as soon as the current turn ends. Any @mentions in that answer were never routed, so the work it handed on was dropped; the run carried on to the lead's review, which then reported nothing back from the team, and you had to nudge it. Quoting bot text (Nov 2026) wasn't involved: routing reads each reply as written.
+- **Fix:** bots @mentioned in an answer to you join the hand-off queue, in order, without repeats, and run straight after (the lead is never queued from an answer, as with member hand-offs).
+- **Tests:** 4 new (`HandOffTests`: a lead mentioning two bots runs both in order and their own hand-offs carry on; work handed on in an answer to you mid-run runs; a member answering you can hand on; a forged "Me (the user):" line still reaches the next bot quoted). Suite 738, 0 failures, 3 skips.

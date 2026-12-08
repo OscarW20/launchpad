@@ -317,6 +317,8 @@ final class AppModel {
         fullFreedomGroups = ApprovalModes(paths: paths).load()
         _ = try? TeamNotes.ensure(paths: paths)
         savedPrompts = savedPromptsStore.load()
+        // Once: standard roles keep only the heavy apps they work with (what changed is recorded so it can be undone).
+        _ = try? RoleToolDefaultsStore(paths: paths).applyOnce()
         reloadAll()
         removeBlankConnectors()
         warmUpBrowser()
@@ -370,6 +372,25 @@ final class AppModel {
         reloadRoutines()
         reloadChats()
         relinkSkills()
+    }
+
+    /// What the one-time role defaults changed (nil if they haven't run).
+    var roleToolDefaultsRecord: RoleToolDefaultsRecord? { RoleToolDefaultsStore(paths: paths).record() }
+
+    /// Puts back the apps the role defaults took off. Returns how many bots got something back.
+    @discardableResult
+    func undoRoleToolDefaults() -> Int {
+        let n = (try? RoleToolDefaultsStore(paths: paths).undo()) ?? 0
+        reloadBots()
+        return n
+    }
+
+    /// Applies the role defaults again (after an undo). Returns how many bots changed.
+    @discardableResult
+    func applyRoleToolDefaults() -> Int {
+        let n = (try? RoleToolDefaultsStore(paths: paths).apply().count) ?? 0
+        reloadBots()
+        return n
     }
 
     func reloadBots() {

@@ -337,6 +337,7 @@ public enum GuardRulesFile {
         for id in (try? fm.contentsOfDirectory(atPath: paths.bots.path)) ?? [] where !id.hasPrefix(".") { out.append(paths.botJSON(id).path) }
         for id in (try? fm.contentsOfDirectory(atPath: paths.groups.path)) ?? [] where !id.hasPrefix(".") {
             out.append(paths.groups.appendingPathComponent(id).appendingPathComponent("group.json").path)
+            out.append(paths.groups.appendingPathComponent(id).appendingPathComponent("messages", isDirectory: true).path)   // saved full messages
         }
         return out
     }

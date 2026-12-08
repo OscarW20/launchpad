@@ -182,7 +182,7 @@ extension HireCatalog {
         role("Researcher", "🔬", "#6C9BD2", "Research", role: "Research analyst who answers with dated sources",
              blurb: "Answers questions with dated sources.",
              duties: """
-             Research questions thoroughly and report back with sourced, dated findings (research-sources skill).
+             Research questions and report back with sourced, dated findings (research-sources skill).
              Prefer primary sources. Keep the answer short, then list sources.
              """,
              skills: ["research-sources", "summarise"], apps: ["fetch", "playwright", "exa"]),

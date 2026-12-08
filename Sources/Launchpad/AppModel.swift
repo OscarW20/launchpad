@@ -1215,12 +1215,13 @@ final class AppModel {
         }
         let registry = sessionRegistry
         groupStore.ensureHandoff(group.id)
+        MessageArchive(directory: groupStore.messages(group.id)).prune()
         let orchestrator = GroupOrchestrator(
             group: group, bots: group.everyone.compactMap { bot($0) },
             history: SkillCommand.expand(messages(for: chatId), skills: skills),
             summaryPath: groupStore.summary(group.id).path, workspacePath: groupStore.workspace(group.id).path,
             limits: RunLimitsStore(paths: paths).load(), handoffPath: groupStore.handoff(group.id).path,
-            budget: ContextBudgetStore(paths: paths).load(),
+            budget: ContextBudgetStore(paths: paths).load(), archive: MessageArchive(directory: groupStore.messages(group.id)),
             hasSession: { registry.has(chat: chatId, bot: $0) },
             resetSession: { [weak self] botId in
                 registry.forget(chat: chatId, bot: botId)

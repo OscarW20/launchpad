@@ -43,6 +43,31 @@ final class HarnessAuditTests: XCTestCase {
         }
     }
 
+    func testNoWordIsShoutedInCapitals() {
+        // Any word of 4 or more capital letters is a booster (WITHOUT, ONLY, ...), unless it's a file name or an acronym.
+        let allowed: Set<String> = ["MEMORY", "SKILL", "CLAUDE", "AGENTS", "HANDOFF", "SUMMARY", "JSON", "HTTP", "HTTPS", "GIFS"]
+        let caps = try! NSRegularExpression(pattern: #"\b[A-Z]{4,}\b"#)
+        for (name, text) in injected {
+            let ns = text as NSString
+            for m in caps.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                let word = ns.substring(with: m.range)
+                XCTAssertTrue(allowed.contains(word), "\(name) shouts \(word)")
+            }
+        }
+    }
+
+    func testGroupInstructionsGiveTheGoalNotAScript() {
+        let group = BotGroup(id: "g", name: "g", members: ["lead", "dev"], lead: "lead")
+        let p = GroupPrompts(group: group, bots: ["lead": Bot(id: "lead", name: "Lead"), "dev": Bot(id: "dev", name: "Dev")],
+                             summaryPath: "/s", workspacePath: "/w", handoffPath: "/h")
+        let start = p.instruction(for: Bot(id: "lead", name: "Lead"), kind: .leadStart)
+        XCTAssertTrue(start.contains("If you can do it or answer it yourself, do"), "no mandated delegation")
+        XCTAssertFalse(start.contains("e.g."), "no scripted example")
+        let review = p.instruction(for: Bot(id: "lead", name: "Lead"), kind: .leadReview)
+        XCTAssertTrue(review.contains("If the plan or decisions changed"), "files are updated when there's something to say, not as a ritual")
+        XCTAssertTrue(p.instruction(for: Bot(id: "dev", name: "Dev"), kind: .member(handedOnBy: "lead")).contains("because the next bot reads it"), "the rule says why")
+    }
+
     func testTheSecurityRulesAreStillThere() {
         let p = LaunchpadProtocol.text(skills: [])
         XCTAssertTrue(p.contains("Never write passwords, API keys or tokens"))

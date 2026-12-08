@@ -111,11 +111,12 @@ public enum LimitsNote {
     public static func text(budget: ContextBudget, limits: RunLimits, isLead: Bool, handoffPath: String?) -> String {
         let seen = budget.messages(forLead: isLead)
         var lines = ["Limits you work within:"]
-        lines.append("- In this group you're sent your \(seen) most recent unseen messages at most, with long ones cut in the middle (the parts that name you are kept)."
+        lines.append("- In this group you're sent your \(seen) most recent unseen messages at most, with long ones cut in the middle (the parts that name you are kept) and saved in full, where the cut note says."
                      + (handoffPath.map { " Where things stand is in \($0)." } ?? ""))
         if budget.sessionTurns > 0 {
             lines.append("- After \(budget.sessionTurns) turns in one run your session starts fresh, so put anything you'll need later in a file in the project folder.")
         }
+        lines.append("- Something that needs my OK waits about \(Int(GuardHook.waitTimeout / 60)) minutes for my answer, then doesn't run, so say what you wanted and carry on with the rest.")
         lines.append("- A run stops after \(limits.maxHandoffs) hand-offs, or when the same hand-off repeats \(LoopDetector.repeats) times with nothing new.")
         return lines.joined(separator: "\n")
     }

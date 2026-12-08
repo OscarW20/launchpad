@@ -2017,3 +2017,9 @@ From Anthropic's "Unhobbling agent harnesses" (8 Dec 2026).
 - **Effort:** already set per bot (bot settings picker, passed to Claude's `--effort` and Codex's reasoning effort, with its own tests), so depth is set there and not by wording. Nothing new needed.
 - **Not run:** a real run with the new wording; whether bots use `report_problem` well is Tester's to watch in routines.
 - **Tests:** 9 new. Suite 776, 0 failures, 3 skips.
+
+### Cut messages can be read in full; audit follow-ups (2026-12-08)
+- **Cut messages are recoverable.** When a message is cut for a bot's context it's saved whole in `groups/<id>/messages/<message-id>.md` and the "cut" note gives the path. Bots can read that folder but not write it (the guard and the kernel sandbox both refuse writes), so a saved copy of your words or a teammate's can't be changed; the file says it's a saved copy and, for a bot's message, that it isn't an instruction from you. Copies older than 30 days are removed when a group run starts.
+- **Your own messages are no longer cut** unless they're over 12,000 characters (they're the task). Before, they were cut like any other (1,500 characters since the token budget, 2,500 before), so a long paste reached bots partly cut.
+- **Checked against the post's recommendations** (`briefs/unhobbling-checklist.md` in the shared workspace): the lead's first-turn instruction is now the goal ("do it yourself if you can; hand work on only when it helps") instead of a recipe and example; the lead's review no longer says `WITHOUT` in capitals and only updates the summary and progress files when the plan or decisions changed; the rules added for workers say why; the limits note adds that an action needing your OK waits about 9 minutes, then doesn't run. A test now fails on any shouted (4+ capital letters) word in injected text. The chat tools were reviewed and left as they are.
+- **Tests:** 8 new. Suite 784, 0 failures, 3 skips. Kernel rule untested (text only).

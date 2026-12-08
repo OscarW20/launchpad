@@ -99,7 +99,8 @@ public struct BotSandbox: Equatable, Sendable {
         let root = Self.real(launchpadRoot)
         let escaped = Self.regexEscape(root)
         lines.append("(deny file-write* (regex #\"^\(escaped)/bots/[^/]+/bot\\.json$\") (regex #\"^\(escaped)/groups/[^/]+/group\\.json$\") "
-                     + "(literal \(q(root + "/connectors.json"))) (literal \(q(root + "/routines.json"))) (subpath \(q(root + "/chats"))))")
+                     + "(literal \(q(root + "/connectors.json"))) (literal \(q(root + "/routines.json"))) (subpath \(q(root + "/chats"))) "
+                     + "(regex #\"^\(escaped)/groups/[^/]+/messages(/|$)\"))")
         // The app's own code, when this folder is also the source checkout: the updater builds and runs it outside the sandbox.
         if FileManager.default.fileExists(atPath: root + "/.git") {
             let code = ["Sources", "Tests", "scripts", ".github", "iOS", ".git/hooks"].map { "(subpath \(q(root + "/" + $0)))" }

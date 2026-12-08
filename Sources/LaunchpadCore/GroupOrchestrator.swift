@@ -95,9 +95,14 @@ public struct GroupPrompts {
     /// The group's progress file; nil when there isn't one (older callers).
     public var handoffPath: String?
     public var budget: ContextBudget
+    /// Where full copies of cut messages go; nil: nothing is saved and the note just says it was cut.
+    public var archive: MessageArchive?
+    /// Your own messages are cut only when they're this long (they're the task; a long one is rare).
+    public static let userMessageChars = 12_000
 
     public init(group: BotGroup, bots: [String: Bot], summaryPath: String, workspacePath: String, handoffPath: String? = nil,
-                budget: ContextBudget = ContextBudget()) {
+                budget: ContextBudget = ContextBudget(), archive: MessageArchive? = nil) {
+        self.archive = archive
         self.group = group
         self.bots = bots
         self.summaryPath = summaryPath
@@ -135,9 +140,9 @@ public struct GroupPrompts {
             let lines = newMessages.compactMap { m -> String? in
                 switch m.role {
                 case .notice: return nil
-                case .user: return "**Me (the user):** \(clip(ChatOps.contextText(m)))"
+                case .user: return "**Me (the user):** \(shown(m, for: bot))"
                 case .bot:
-                    var text = clip(ChatOps.contextText(m), for: bot)
+                    var text = shown(m, for: bot)
                     if text.isEmpty, let f = m.failure { text = "(couldn't reply: \(f.message))" }
                     if let a = m.approval { text += "\n(asked for approval: \(a.action), \(a.status.rawValue))" }
                     return "**\(name(m.botId)) (@\(m.botId ?? "?")):**\n" + Self.quoted(text)
@@ -154,33 +159,32 @@ public struct GroupPrompts {
 
     /// One sentence on the progress file, when there is one.
     private var handoffNote: String {
-        handoffPath.map { " If something changed, update \($0) (Done / In progress / Next) in a line or two." } ?? ""
+        handoffPath.map { " If something changed that the next person needs, update \($0) (Done / In progress / Next) in a line or two." } ?? ""
     }
 
     func instruction(for bot: Bot, kind: GroupTurnKind) -> String {
         switch kind {
         case .leadStart:
             return """
-            You're the lead, so you reply first. Work out the plan, then hand work to the team: start a line with \
-            their @id and say exactly what they should do, e.g. `@\(group.members.first(where: { $0 != bot.id }) ?? "member") build the sign-in page`. \
-            They reply one at a time, in the order you mention them, and see each other's replies. \
-            If their tasks are independent and can safely run at the same time, add a line `\(GroupPlan.parallelMarker)`. \
-            If you can answer yourself, just answer without mentioning anyone. Keep \(summaryPath) up to date \
-            (decisions, owners, open issues).
+            You're the lead, so you reply first. If you can do it or answer it yourself, do; hand work to a teammate only when \
+            it helps, by starting a line with their @id and saying what's wanted and why. Mentioned teammates reply one at a \
+            time, in order, and see each other's replies; add a line `\(GroupPlan.parallelMarker)` if their tasks are independent \
+            and can run at the same time. Keep \(summaryPath) up to date with decisions, owners and open issues, so the next \
+            turn doesn't have to rediscover them.
             """
         case .leadReview:
             return """
-            Your team has replied (above). Either hand out the next steps with @mentions, or, if the task is done, \
-            reply WITHOUT any @mentions with a short final summary for me (what was done, links, anything I need to do). \
-            Update \(summaryPath)\(handoffPath.map { " and \($0)" } ?? "") before you finish.
+            Your team has replied (above). If more is needed, hand out the next steps with @mentions. If the task is done, \
+            reply with no @mentions and a short final summary for me: what was done, links, anything I need to do. \
+            If the plan or decisions changed, update \(summaryPath)\(handoffPath.map { " and \($0)" } ?? ""), so the team can pick up from the files.
             """
         case .member(let by):
             return """
             \(name(by)) handed you work above. Do your part now, in the shared project folder where it makes sense. \
             Then reply with what you did and anything others need to know. Only @mention a teammate if they need to act \
-            next; don't @mention the lead just to report back. \
-            Keep the reply short: bullets, no intro or recap. If you ran tests or read a long log, give the errors or at most \
-            5 bullets, never the raw output (put it in a file in the project folder and point to it).\(handoffNote)
+            next; the lead sees your reply anyway, so don't @mention them just to report back. \
+            Keep the reply short (bullets, no intro or recap), because the next bot reads it on its turn: if you ran tests or \
+            read a long log, give the errors or at most 5 bullets and put the raw output in a file in the project folder.\(handoffNote)
             """
         case .view:
             return "I've asked everyone for a quick view on my message above. Give yours in 2–4 sentences. Don't do any work and don't @mention anyone."
@@ -203,6 +207,16 @@ public struct GroupPrompts {
     }
 
     static let cutNote = "… (cut: ask them for the rest, or look in the project folder)"
+    static func cutNote(savedAt path: String) -> String { "… (cut: the full message is in \(path))" }
+
+    /// A message as the bot is shown it: whole if it fits, else cut (see `clip`) with the full text saved for it to read.
+    func shown(_ m: ChatMessage, for reader: Bot) -> String {
+        let full = ChatOps.contextText(m)
+        let limit = m.role == .user ? Self.userMessageChars : budget.messageChars
+        let (text, cut) = clipped(full, for: reader, max: limit)
+        guard cut, let archive, let path = archive.save(m, text: full, from: name(m.botId)) else { return text }
+        return text.replacingOccurrences(of: Self.cutNote, with: Self.cutNote(savedAt: path))
+    }
 
     /// One paragraph longer than the budget. If it names the reader, the lines that do (or, in one long line, the stretch from
     /// the mention on) are kept after the opening; otherwise just the opening.
@@ -226,9 +240,11 @@ public struct GroupPrompts {
 
     /// Cuts a long message to about `budget.messageChars`, but never the part meant for `reader`: paragraphs that name them
     /// (their @id or name) are kept whole, then the opening, the closing paragraph, and whatever else fits. Only the middle goes.
-    func clip(_ s: String, for reader: Bot? = nil) -> String {
-        let max = budget.messageChars
-        guard s.count > max else { return s }
+    func clip(_ s: String, for reader: Bot? = nil) -> String { clipped(s, for: reader, max: budget.messageChars).text }
+
+    /// `clip` with the limit chosen by the caller, and whether anything was cut.
+    func clipped(_ s: String, for reader: Bot?, max: Int) -> (text: String, cut: Bool) {
+        guard s.count > max else { return (s, false) }
         let paras = s.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n")
         func named(_ p: String) -> Bool {
             guard let reader else { return false }
@@ -251,7 +267,7 @@ public struct GroupPrompts {
             out.append(shrink(paras[i], to: max, reader: reader, isNamed: named(paras[i])))
         }
         if gap { out.append(Self.cutNote) }
-        return out.joined(separator: "\n\n")
+        return (out.joined(separator: "\n\n"), true)
     }
 }
 
@@ -274,14 +290,14 @@ public final class GroupOrchestrator: @unchecked Sendable {
 
     public init(group: BotGroup, bots: [Bot], history: [ChatMessage], summaryPath: String, workspacePath: String,
                 limits: RunLimits = RunLimits(), handoffPath: String? = nil, budget: ContextBudget = ContextBudget(),
-                hasSession: @escaping @Sendable (String) -> Bool = { _ in false },
+                archive: MessageArchive? = nil, hasSession: @escaping @Sendable (String) -> Bool = { _ in false },
                 resetSession: @escaping @Sendable (String) -> Void = { _ in }, runTurn: @escaping TurnRunner) {
         self.group = group
         let byId = Dictionary(bots.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         self.bots = byId
         self.history = history
         self.prompts = GroupPrompts(group: group, bots: byId, summaryPath: summaryPath, workspacePath: workspacePath,
-                                    handoffPath: handoffPath, budget: budget)
+                                    handoffPath: handoffPath, budget: budget, archive: archive)
         self.hasSession = hasSession
         self.resetSession = resetSession
         self.runTurn = runTurn

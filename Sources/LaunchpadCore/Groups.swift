@@ -72,6 +72,8 @@ public final class GroupStore: @unchecked Sendable {
     public func dir(_ id: String) -> URL { paths.groups.appendingPathComponent(id, isDirectory: true) }
     public func json(_ id: String) -> URL { dir(id).appendingPathComponent("group.json") }
     public func summary(_ id: String) -> URL { dir(id).appendingPathComponent("SUMMARY.md") }
+    /// Full copies of messages that were cut for a bot's context (`MessageArchive`): bots read it, only the app writes it.
+    public func messages(_ id: String) -> URL { dir(id).appendingPathComponent("messages", isDirectory: true) }
     /// The group's progress file (Done / In progress / Next): what a bot reads to pick up where the team is.
     public func handoff(_ id: String) -> URL { dir(id).appendingPathComponent("HANDOFF.md") }
 

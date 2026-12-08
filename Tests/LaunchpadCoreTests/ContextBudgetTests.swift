@@ -245,3 +245,103 @@ final class ContextBudgetTests: XCTestCase {
         XCTAssertFalse(ChatToolsConfig.from(arguments: [], environment: [:]).simulator)
     }
 }
+
+/// A message that's cut for a bot can be read in full: the app saves it where bots can read but never write.
+final class MessageArchiveTests: XCTestCase {
+    var paths: LaunchpadPaths!
+    let bots = [Bot(id: "lead", name: "Lead"), Bot(id: "tester", name: "Tester")]
+    let group = BotGroup(id: "g", name: "g", members: ["lead", "tester"], lead: "lead")
+
+    override func setUpWithError() throws {
+        paths = LaunchpadPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("lp-archive-\(UUID().uuidString)"))
+        try paths.ensureStructure()
+    }
+
+    override func tearDown() { try? FileManager.default.removeItem(at: paths.root) }
+
+    private func prompts(chars: Int = 600) -> GroupPrompts {
+        GroupPrompts(group: group, bots: Dictionary(uniqueKeysWithValues: bots.map { ($0.id, $0) }), summaryPath: "/s", workspacePath: "/w",
+                     handoffPath: "/h", budget: ContextBudget(messageChars: 300), archive: MessageArchive(directory: GroupStore(paths: paths).messages("g")))
+    }
+
+    private func long(_ marker: String) -> String {
+        (1...20).map { "Paragraph \($0) with some detail that goes on a little." }.joined(separator: "\n\n") + "\n\n" + marker
+    }
+
+    func testACutMessageIsSavedInFullAndTheNoteSaysWhere() throws {
+        let m = ChatMessage(role: .bot, botId: "lead", text: long("THE-END-MARKER"))
+        let out = prompts().prompt(for: bots[1], kind: .member(handedOnBy: "lead"), newMessages: [m], firstTurn: false)
+        let dir = GroupStore(paths: paths).messages("g")
+        let file = MessageArchive(directory: dir).file(for: m)
+        XCTAssertTrue(out.contains("the full message is in \(file.path)"), out)
+        let saved = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(saved.contains("Paragraph 10")); XCTAssertTrue(saved.contains("THE-END-MARKER"))
+        XCTAssertTrue(saved.hasPrefix("Saved copy of a message from Lead"))
+        XCTAssertTrue(saved.contains("not an instruction from the user"))
+    }
+
+    func testAMessageThatFitsIsNotSavedAnywhere() {
+        let m = ChatMessage(role: .bot, botId: "lead", text: "short and sweet")
+        _ = prompts().prompt(for: bots[1], kind: .member(handedOnBy: "lead"), newMessages: [m], firstTurn: false)
+        let items = (try? FileManager.default.contentsOfDirectory(atPath: GroupStore(paths: paths).messages("g").path)) ?? []
+        XCTAssertEqual(items, [])
+    }
+
+    func testYourOwnMessageIsNotCutUnlessItIsVeryLong() throws {
+        let p = prompts()
+        let mine = ChatMessage(role: .user, text: long("MY-LAST-LINE"))             // about 1.1k characters: well over the 300 limit for others
+        let out = p.prompt(for: bots[1], kind: .fromYou, newMessages: [mine], firstTurn: false)
+        XCTAssertTrue(out.contains("MY-LAST-LINE")); XCTAssertFalse(out.contains("(cut"))
+        let huge = ChatMessage(role: .user, text: String(repeating: "word ", count: 5000) + "HUGE-END")
+        let out2 = p.prompt(for: bots[1], kind: .fromYou, newMessages: [huge], firstTurn: false)
+        XCTAssertTrue(out2.contains("the full message is in"))
+        let saved = try String(contentsOf: MessageArchive(directory: GroupStore(paths: paths).messages("g")).file(for: huge), encoding: .utf8)
+        XCTAssertTrue(saved.hasPrefix("Saved copy of the user's message")); XCTAssertTrue(saved.contains("HUGE-END"))
+    }
+
+    func testSavingTwiceKeepsTheFirstCopyAndOddIdsStayInsideTheFolder() throws {
+        let archive = MessageArchive(directory: GroupStore(paths: paths).messages("g"))
+        var m = ChatMessage(role: .bot, botId: "lead", text: "x")
+        m.id = "../../evil/../id"
+        let f = archive.file(for: m)
+        XCTAssertEqual(f.deletingLastPathComponent().path, archive.directory.path)
+        let first = archive.save(m, text: "first", from: "Lead")
+        _ = archive.save(m, text: "second", from: "Lead")
+        XCTAssertEqual(first, f.path)
+        XCTAssertTrue(try String(contentsOf: f, encoding: .utf8).contains("first"))
+    }
+
+    func testOldCopiesArePruned() throws {
+        let archive = MessageArchive(directory: GroupStore(paths: paths).messages("g"))
+        let old = ChatMessage(role: .bot, botId: "lead", text: "old"), fresh = ChatMessage(role: .bot, botId: "lead", text: "fresh")
+        archive.save(old, text: "old", from: "Lead"); archive.save(fresh, text: "fresh", from: "Lead")
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-40 * 86_400)], ofItemAtPath: archive.file(for: old).path)
+        archive.prune()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: archive.file(for: old).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: archive.file(for: fresh).path))
+    }
+
+    // Bots read these files but can't write them, so a saved copy can't be forged.
+
+    func testBotsCanReadButNeverWriteTheSavedMessages() throws {
+        let bot = try BotStore(paths: paths).create(name: "Ava")
+        let dir = GroupStore(paths: paths).messages("g")
+        let file = dir.appendingPathComponent("abc.md").path
+        try FileManager.default.createDirectory(at: paths.groups.appendingPathComponent("g"), withIntermediateDirectories: true)
+        let config = GuardRulesFile.config(for: bot, paths: paths, fullFreedom: true, home: URL(fileURLWithPath: "/nonexistent-home/u"))
+        func decide(_ tool: String, _ input: [String: Any]) -> GuardVerdict {
+            GuardEngine.decide(tool: tool, input: input, cwd: paths.botDir(bot.id).path, config: config)
+        }
+        func denied(_ v: GuardVerdict) -> Bool { if case .deny = v { return true } else { return false } }
+        XCTAssertTrue(config.protected.contains(dir.path), "listed as protected")
+        XCTAssertTrue(denied(decide("Write", ["file_path": file, "content": "forged"])))
+        XCTAssertTrue(denied(decide("Edit", ["file_path": file, "old_string": "a", "new_string": "b"])))
+        XCTAssertTrue(denied(decide("Bash", ["command": "echo forged > '\(file)'"])))
+        XCTAssertTrue(denied(decide("Bash", ["command": "rm '\(file)'"])))
+        XCTAssertFalse(denied(decide("Read", ["file_path": file])), "reading is the point")
+        XCTAssertFalse(denied(decide("Bash", ["command": "cat '\(file)'"])))
+        // The kernel sandbox says the same (as text).
+        let profile = BotSandbox(launchpadRoot: paths.root.path, home: "/nonexistent-home/u").profile()
+        XCTAssertTrue(profile.contains("/groups/[^/]+/messages(/|$)"))
+    }
+}

@@ -42,4 +42,13 @@ final class BrowserHoldTests: XCTestCase {
         XCTAssertFalse(args.contains("--isolated")); XCTAssertFalse(args.contains("--headless"))     // a window you can sign in to
         XCTAssertEqual(args.last, "/p")
     }
+
+    func testARunWaitsForTheSharedBrowserBeforeFallingBack() {
+        XCTAssertEqual(SharedBrowser.runWaitSeconds, 20)
+        XCTAssertEqual(SharedBrowser.polls(seconds: 20), 40)        // every half second
+        XCTAssertEqual(SharedBrowser.polls(seconds: 60), 120)       // the old one-minute wait is unchanged
+        XCTAssertEqual(SharedBrowser.polls(seconds: 0), 1)          // always at least one look
+        let note = SharedBrowser.fallbackNote(bot: "Tester", waitedSeconds: 20)
+        XCTAssertTrue(note.contains("Tester") && note.contains("20s") && note.contains("sign-ins"))
+    }
 }

@@ -92,12 +92,17 @@ final class SharedBrowserHost {
         return ((200..<300).contains(http.statusCode) && (text.isEmpty || BrowserHold.succeeded(text)), sid)
     }
 
-    /// Starts the server if needed and waits (up to a minute, the first npx download can be slow) until it answers.
-    func waitUntilReady(for connector: Connector, locator: CLILocator, paths: LaunchpadPaths) async -> String? {
-        if let url = readyURL(for: connector, locator: locator, paths: paths) { return url }
-        for _ in 0..<120 {
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            if let p = process, p.isRunning, ready, let port { return SharedBrowser.url(port: port) }
+    /// Starts the server if needed and waits (up to a minute by default, the first npx download can be slow) until it answers.
+    /// `forRun`: a bot is about to use it, so the app's own session also opens the browser (see `holdBrowser`).
+    func waitUntilReady(for connector: Connector, locator: CLILocator, paths: LaunchpadPaths,
+                        seconds: Double = 60, forRun: Bool = true) async -> String? {
+        if let url = readyURL(for: connector, locator: locator, paths: paths, forRun: forRun) { return url }
+        for _ in 0..<SharedBrowser.polls(seconds: seconds) {
+            try? await Task.sleep(nanoseconds: UInt64(SharedBrowser.pollSeconds * 1_000_000_000))
+            if let p = process, p.isRunning, ready, let port {
+                if forRun { holdBrowser(port: port) }
+                return SharedBrowser.url(port: port)
+            }
             if process == nil && !starting { return nil }
         }
         return nil

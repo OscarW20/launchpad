@@ -476,7 +476,8 @@ extension AppModel {
     private func runSide(chatId: String, bot: Bot, question: String, history: [ChatMessage]) async {
         guard let meta = chat(chatId) else { return }
         let runId = UUID().uuidString.lowercased()
-        let setup = prepareRun(for: bot, chat: meta, runId: runId, chatTools: false)
+        var setup = prepareRun(for: bot, chat: meta, runId: runId, chatTools: false)
+        if setup.refusal == nil { await attachSharedBrowser(&setup, bot: bot) }
         if let refusal = setup.refusal {
             var m = ChatMessage(role: .bot, botId: bot.id, status: .failed, failure: RunFailure(kind: .unknown, message: refusal))
             m.isSide = true

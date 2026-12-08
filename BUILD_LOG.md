@@ -1981,3 +1981,8 @@ Controls for Backend's narrower group context (34fd8ec).
 - **Settings › Team context:** steppers for how many messages a teammate sees (default 6) and the lead sees (12), the character cut for long messages (1500), and how many turns before a bot starts a fresh session (12; 0 never). Reset to defaults. Saves to `context-budget.json`; values are clamped the same way as when read.
 - **Bot editor › Token use:** appears only when a bot's CLAUDE.md is over 200 lines or its MEMORY.md over 8k characters (`InstructionAudit`).
 - **Tests:** UI only; suite 751, 0 failures, 3 skips. Not tried in the running app.
+
+### Long messages keep the part meant for the reader (2026-12-08)
+- **Cause (Tester's finding):** the token budget cut every teammate message to its first 1,500 characters, so a lead's long message with `@tester` and the actual ask at the end reached Tester without the ask.
+- **Fix:** a long message is cut in the middle only. Paragraphs that name the reader (their @id or name) are kept whole, then the opening, the closing paragraph and whatever else fits. A single huge paragraph keeps its opening and the stretch from the mention on; a long list keeps the lines that name the reader. A cut always says so. Messages under the limit are never touched.
+- **Tests:** 6 new (the ask at the end of a long lead message reaches the reader, several bots each keep their own paragraph, one very long paragraph, a long list, short messages untouched, and end to end through a group run). Suite 757, 0 failures, 3 skips.

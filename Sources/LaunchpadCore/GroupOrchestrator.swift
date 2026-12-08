@@ -137,7 +137,7 @@ public struct GroupPrompts {
                 case .notice: return nil
                 case .user: return "**Me (the user):** \(clip(ChatOps.contextText(m)))"
                 case .bot:
-                    var text = clip(ChatOps.contextText(m))
+                    var text = clip(ChatOps.contextText(m), for: bot)
                     if text.isEmpty, let f = m.failure { text = "(couldn't reply: \(f.message))" }
                     if let a = m.approval { text += "\n(asked for approval: \(a.action), \(a.status.rawValue))" }
                     return "**\(name(m.botId)) (@\(m.botId ?? "?")):**\n" + Self.quoted(text)
@@ -202,9 +202,56 @@ public struct GroupPrompts {
         text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
     }
 
-    private func clip(_ s: String) -> String {
+    static let cutNote = "… (cut: ask them for the rest, or look in the project folder)"
+
+    /// One paragraph longer than the budget. If it names the reader, the lines that do (or, in one long line, the stretch from
+    /// the mention on) are kept after the opening; otherwise just the opening.
+    private func shrink(_ p: String, to max: Int, reader: Bot?, isNamed: Bool) -> String {
+        guard p.count > max else { return p }
+        guard isNamed, let reader else { return String(p.prefix(max)) + "\n" + Self.cutNote }
+        let lines = p.components(separatedBy: "\n")
+        if lines.count > 1 {
+            let mine = lines.filter { GroupPlan.mentions(in: $0, group: group, bots: bots, speaker: nil).contains(reader.id) }
+            var out = [String(p.prefix(max / 3)) + " …"] + mine.map { String($0.prefix(max)) }
+            if let last = lines.last, !mine.contains(last) { out.append(String(last.prefix(max / 3))) }
+            return out.joined(separator: "\n")
+        }
+        let lower = p.lowercased()
+        let spots = [reader.id, Slug.make(reader.name)].compactMap { lower.range(of: "@" + $0.lowercased())?.lowerBound }
+        guard let at = spots.min() else { return String(p.prefix(max)) + "\n" + Self.cutNote }
+        let head = String(p.prefix(max / 3))
+        let from = p.distance(from: p.startIndex, to: at) < max / 3 ? String(p.prefix(max)) : head + " … " + String(p[at...].prefix(max * 2 / 3))
+        return from
+    }
+
+    /// Cuts a long message to about `budget.messageChars`, but never the part meant for `reader`: paragraphs that name them
+    /// (their @id or name) are kept whole, then the opening, the closing paragraph, and whatever else fits. Only the middle goes.
+    func clip(_ s: String, for reader: Bot? = nil) -> String {
         let max = budget.messageChars
-        return s.count > max ? String(s.prefix(max)) + "\n… (cut: ask them for the rest, or look in the project folder)" : s
+        guard s.count > max else { return s }
+        let paras = s.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n")
+        func named(_ p: String) -> Bool {
+            guard let reader else { return false }
+            return GroupPlan.mentions(in: p, group: group, bots: bots, speaker: nil).contains(reader.id)
+        }
+        var keep = Set<Int>()
+        var used = 0
+        func take(_ i: Int) {
+            guard !keep.contains(i) else { return }
+            keep.insert(i); used += min(paras[i].count, max) + 2
+        }
+        for i in paras.indices where named(paras[i]) { take(i) }
+        for i in [0, paras.count - 1] where used + min(paras[i].count, max) <= max || keep.isEmpty { take(i) }
+        for i in paras.indices where !keep.contains(i) && used + paras[i].count + 2 <= max { take(i) }
+        var out: [String] = []
+        var gap = false
+        for i in paras.indices {
+            guard keep.contains(i) else { gap = true; continue }
+            if gap { out.append(Self.cutNote); gap = false }
+            out.append(shrink(paras[i], to: max, reader: reader, isNamed: named(paras[i])))
+        }
+        if gap { out.append(Self.cutNote) }
+        return out.joined(separator: "\n\n")
     }
 }
 

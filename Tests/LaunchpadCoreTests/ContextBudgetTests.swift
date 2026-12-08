@@ -79,6 +79,66 @@ final class ContextBudgetTests: XCTestCase {
         XCTAssertLessThan(p.count, 1400)
     }
 
+    // MARK: A cut never takes the part meant for the reader
+
+    private func longLeadMessage(ask: String) -> String {
+        let status = (1...30).map { "Status paragraph \($0): the schema, the policies and the emails are in place and being checked by the team." }
+        return (["Plan for today."] + status + [ask, "That's all from me."]).joined(separator: "\n\n")
+    }
+
+    func testALongMessagesAskToTheReaderSurvivesTheCut() {
+        let ask = "@tester Please run the two test checkouts with card 4242 and report what the checkout charged, including VAT."
+        let text = longLeadMessage(ask: ask)
+        XCTAssertGreaterThan(text.count, 3000)
+        let p = prompts(ContextBudget(messageChars: 1500))
+        let forTester = p.clip(text, for: bots[3])
+        XCTAssertTrue(forTester.contains(ask), "the ask is kept whole")
+        XCTAssertTrue(forTester.contains("Plan for today."), "and the opening")
+        XCTAssertTrue(forTester.contains("That's all from me."), "and the closing line")
+        XCTAssertTrue(forTester.contains("(cut:"), "and it says the middle was cut")
+        XCTAssertLessThan(forTester.count, 2000)
+        // Someone else isn't sent Tester's paragraph in the middle of nothing: still short, still has the ends.
+        let forFrontend = p.clip(text, for: bots[1])
+        XCTAssertLessThan(forFrontend.count, 1800); XCTAssertTrue(forFrontend.contains("Plan for today."))
+    }
+
+    func testEachBotKeepsItsOwnParagraphWhenSeveralAreNamed() {
+        let text = longLeadMessage(ask: "@backend Confirm the test account in Supabase.\n\n@tester Sign up and run the checkouts.\n\n@frontend Nothing for you.")
+        let p = prompts(ContextBudget(messageChars: 1500))
+        XCTAssertTrue(p.clip(text, for: bots[2]).contains("Confirm the test account in Supabase."))
+        XCTAssertTrue(p.clip(text, for: bots[3]).contains("Sign up and run the checkouts."))
+        XCTAssertLessThan(p.clip(text, for: bots[3]).count, 2000)
+    }
+
+    func testOneVeryLongParagraphKeepsTheStretchFromTheMention() {
+        let line = String(repeating: "Background and context that goes on and on. ", count: 80) + "@tester please run the checkouts now and report the VAT. " + String(repeating: "Closing remarks. ", count: 5)
+        XCTAssertGreaterThan(line.count, 3000)
+        let cut = prompts(ContextBudget(messageChars: 1500)).clip(line, for: bots[3])
+        XCTAssertTrue(cut.contains("@tester please run the checkouts now and report the VAT."))
+        XCTAssertLessThan(cut.count, 1700)
+    }
+
+    func testAnAskInAListWithManyLinesKeepsTheLinesThatNameTheReader() {
+        let lines = (1...60).map { "- item \($0): general update about the release train and the review queue" } + ["- @tester run the checkouts"]
+        let cut = prompts(ContextBudget(messageChars: 1500)).clip(lines.joined(separator: "\n"), for: bots[3])
+        XCTAssertTrue(cut.contains("- @tester run the checkouts"))
+        XCTAssertLessThan(cut.count, 1800)
+    }
+
+    func testShortMessagesAreNeverTouched() {
+        let short = "@tester run it.\n\nThanks."
+        XCTAssertEqual(prompts().clip(short, for: bots[3]), short)
+    }
+
+    func testTheAskReachesTheReadersPromptEndToEnd() async {
+        let ask = "@tester Please run the two test checkouts and report the VAT."
+        let team = ScriptedTeam(["lead": [longLeadMessage(ask: ask), "Done."], "tester": ["Ran them."]])
+        let o = orchestrator(team, budget: ContextBudget(), history: [ChatMessage(role: .user, text: "Test the checkout")])
+        let outcome = await o.runTask()
+        XCTAssertEqual(outcome, .done)
+        XCTAssertTrue((team.calls.first { $0.bot == "tester" }?.prompt ?? "").contains(ask))
+    }
+
     func testWorkersAreToldToBeBriefAndToUpdateTheProgressFile() {
         let p = prompts()
         let member = p.instruction(for: bots[2], kind: .member(handedOnBy: "lead"))

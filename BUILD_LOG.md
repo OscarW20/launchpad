@@ -1945,3 +1945,8 @@ Oscar wanted to change each bot's model without going into bot settings.
 - **"Set all to…"** in the popover header sets every Claude member at once. With Codex or local members in the group it reads "Set Claude bots to…" and leaves those alone, since they don't share a model list.
 - **Saving:** writes `Bot.model` through `saveBot`, the same setting the bot settings sheet edits, so the two stay in sync. The runner reads it when a reply starts, so a bot mid-reply shows "after this reply". No Core change.
 - **Tests:** UI only; suite 733, 0 failures, 3 skips. Not tried in the running app.
+
+### Updater: why the Update button didn't show, and a 15-minute check (2026-12-08)
+- **Cause:** not a refusal. Run against the real checkout and installed build, `UpdateCheck` (fetch included) answered "1 update available"; the checkout's local config has only branch tracking, the remote and core keys, nothing the safety check refuses, and the remote is trusted. The commit had landed minutes earlier, and while the app stays in front it only checked every 3 hours (coming back to it re-checks after 10 minutes).
+- **Change:** the in-app check now runs every 15 minutes (one `git fetch`). Frontend is making a failed check visible instead of silent.
+- **Tests:** 1 new (keys that worktrees, `git push -u` and `gh` write locally never trip the git-config safety check). Suite 734, 0 failures, 3 skips.

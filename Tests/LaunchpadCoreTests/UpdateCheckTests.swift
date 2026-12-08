@@ -216,6 +216,19 @@ final class UpdateCheckTests: XCTestCase {
         XCTAssertNil(UpdateCheck.runGit(["fetch", "--quiet", "origin", "main"], dir).status)
     }
 
+    func testOrdinaryKeysFromWorktreesBranchesAndGhAreNotRefused() throws {
+        let (dir, _) = try repoWithHook()
+        try git(["remote", "add", "origin", "https://github.com/OscarW20/launchpad.git"], in: dir)
+        // What `git worktree add`, `git push -u`, `gh repo clone` / `gh pr checkout` and git itself write locally.
+        for (key, value) in [("branch.feature.remote", "origin"), ("branch.feature.merge", "refs/heads/feature"),
+                             ("remote.origin.gh-resolved", "base"), ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"),
+                             ("extensions.worktreeConfig", "true"), ("core.ignorecase", "true"), ("core.precomposeunicode", "true"),
+                             ("branch.feature.pushRemote", "origin"), ("pull.rebase", "true")] {
+            try git(["config", "--local", key, value], in: dir)
+        }
+        XCTAssertEqual(UpdateCheck.runGit(["rev-parse", "--is-inside-work-tree"], dir).status, 0)
+    }
+
     func testACheckoutWhoseConfigCanRunAProgramIsNotUsedAtAll() throws {
         let (dir, _) = try repoWithHook()
         try git(["remote", "add", "origin", "https://github.com/OscarW20/launchpad.git"], in: dir)

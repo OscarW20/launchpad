@@ -11,7 +11,7 @@ final class Updater {
     static let shared = Updater()
 
     /// How often to look for updates while the app is open.
-    static let interval: TimeInterval = 3 * 60 * 60
+    static let interval: TimeInterval = 15 * 60   // short: while you stay in the app, nothing else triggers a check
 
     /// The last answer worth showing (a quiet check that couldn't reach GitHub doesn't replace it).
     private(set) var status: UpdateStatus?
@@ -44,7 +44,7 @@ final class Updater {
         isUpdating || failure != nil || finished != nil || status?.isAvailable == true
     }
 
-    /// A quiet check now, every few hours, and whenever you come back to Launchpad (at most every few minutes).
+    /// A quiet check now, every 15 minutes, and whenever you come back to Launchpad (at most every few minutes).
     func start() {
         guard !started else { return }
         started = true

@@ -277,7 +277,7 @@ final class SimulatorTests: XCTestCase {
 
     func testTheToolIsListedAndAnswersOverMCP() throws {
         XCTAssertTrue(ChatToolsServer.toolNames.contains("simulator"))
-        let server = ChatToolsServer(config: ChatToolsConfig())
+        let server = ChatToolsServer(config: ChatToolsConfig(simulator: true))
         server.simulator = SimulatorTool(controller: controller)
         let out = try XCTUnwrap(server.handle(line: #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"simulator","arguments":{"action":"fly"}}}"#))
         let obj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any])

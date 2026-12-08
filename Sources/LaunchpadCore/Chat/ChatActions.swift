@@ -84,9 +84,13 @@ public struct ChatToolsConfig: Equatable, Sendable {
     public var routinesFile: String?
     /// "bot:<id>" or "group:<id>": who a routine made in this chat goes to.
     public var routineTarget: String?
+    /// Whether this bot gets the iPhone `simulator` tool. Its schema is sent on every turn, so only bots that test apps get it.
+    public var simulator: Bool
 
     public init(actionsFile: String? = nil, planAnswerFile: String? = nil, planWait: Int = 0, claimsFile: String? = nil,
-                botName: String = "A bot", botId: String? = nil, routinesFile: String? = nil, routineTarget: String? = nil) {
+                botName: String = "A bot", botId: String? = nil, routinesFile: String? = nil, routineTarget: String? = nil,
+                simulator: Bool = false) {
+        self.simulator = simulator
         self.actionsFile = actionsFile
         self.planAnswerFile = planAnswerFile
         self.planWait = planWait
@@ -101,7 +105,7 @@ public struct ChatToolsConfig: Equatable, Sendable {
     static let keys: [(flag: String, env: String)] = [
         ("--actions", "LP_ACTIONS_FILE"), ("--plan-answer", "LP_PLAN_ANSWER_FILE"), ("--plan-wait", "LP_PLAN_WAIT"),
         ("--claims", "LP_CLAIMS_FILE"), ("--bot-name", "LP_BOT_NAME"), ("--bot-id", "LP_BOT_ID"),
-        ("--routines", "LP_ROUTINES_FILE"), ("--routine-target", "LP_ROUTINE_TARGET"),
+        ("--routines", "LP_ROUTINES_FILE"), ("--routine-target", "LP_ROUTINE_TARGET"), ("--simulator", "LP_SIMULATOR"),
     ]
 
     /// Flags win over the environment.
@@ -122,7 +126,8 @@ public struct ChatToolsConfig: Equatable, Sendable {
         return ChatToolsConfig(actionsFile: values["--actions"], planAnswerFile: values["--plan-answer"],
                                planWait: max(0, Int(values["--plan-wait"] ?? "") ?? 0), claimsFile: values["--claims"],
                                botName: values["--bot-name"] ?? "A bot", botId: values["--bot-id"],
-                               routinesFile: values["--routines"], routineTarget: values["--routine-target"])
+                               routinesFile: values["--routines"], routineTarget: values["--routine-target"],
+                               simulator: ["1", "true", "yes"].contains((values["--simulator"] ?? "").lowercased()))
     }
 
     public var arguments: [String] {
@@ -136,6 +141,7 @@ public struct ChatToolsConfig: Equatable, Sendable {
         add("--bot-id", botId)
         add("--routines", routinesFile)
         add("--routine-target", routineTarget)
+        if simulator { out += ["--simulator", "1"] }
         return out
     }
 }

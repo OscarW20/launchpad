@@ -73,7 +73,13 @@ public struct ChatToolsRun: Sendable {
     public var config: ChatToolsConfig {
         ChatToolsConfig(actionsFile: actionsFile.path, planAnswerFile: planAnswerFile.path, planWait: planWait,
                         claimsFile: paths.appClaimsFile.path, botName: bot.name, botId: bot.id,
-                        routinesFile: paths.routinesFile.path, routineTarget: routineTarget)
+                        routinesFile: paths.routinesFile.path, routineTarget: routineTarget, simulator: Self.wantsSimulator(bot))
+    }
+
+    /// The simulator tool's schema is about 460 tokens on every turn, so only bots that test or build phone apps get it.
+    public static func wantsSimulator(_ bot: Bot) -> Bool {
+        let text = "\(bot.id) \(bot.name) \(bot.role)".lowercased()
+        return ["test", "qa", "ios", "mobile", "simulator", "iphone"].contains { text.contains($0) }
     }
 
     /// A stdio connector that runs `launchpad-chat` with this run's settings as flags (no secrets in them).

@@ -72,6 +72,29 @@ public final class GroupStore: @unchecked Sendable {
     public func dir(_ id: String) -> URL { paths.groups.appendingPathComponent(id, isDirectory: true) }
     public func json(_ id: String) -> URL { dir(id).appendingPathComponent("group.json") }
     public func summary(_ id: String) -> URL { dir(id).appendingPathComponent("SUMMARY.md") }
+    /// The group's progress file (Done / In progress / Next): what a bot reads to pick up where the team is.
+    public func handoff(_ id: String) -> URL { dir(id).appendingPathComponent("HANDOFF.md") }
+
+    /// Creates `HANDOFF.md` if it isn't there (never overwrites one that is).
+    public func ensureHandoff(_ id: String) {
+        let url = handoff(id)
+        guard !fm.fileExists(atPath: url.path) else { return }
+        try? fm.createDirectory(at: dir(id), withIntermediateDirectories: true)
+        try? Data(Self.handoffTemplate.utf8).write(to: url, options: .atomic)
+    }
+
+    public static let handoffTemplate = """
+        # Handoff
+
+        The team's progress in a few lines, so anyone can pick up without the chat. Keep it short; update it when something changes.
+
+        ## Done
+
+        ## In progress
+
+        ## Next
+
+        """
     public func workspace(_ id: String) -> URL { dir(id).appendingPathComponent("workspace", isDirectory: true) }
 
     public func loadAll() -> [BotGroup] {

@@ -63,11 +63,14 @@ public final class ChatToolsServer {
         case "ping":
             return result([:])
         case "tools/list":
-            return result(["tools": Self.tools])
+            return result(["tools": Self.tools(simulator: config.simulator)])
         case "tools/call":
             let name = params["name"] as? String ?? ""
             let args = params["arguments"] as? [String: Any] ?? [:]
             if name == SimulatorTool.name {
+                guard config.simulator else {
+                    return result(["content": [["type": "text", "text": "The simulator isn't switched on for this bot."]], "isError": true])
+                }
                 let (content, isError) = simulator.call(args)
                 return result(["content": content, "isError": isError])
             }
@@ -301,6 +304,13 @@ public final class ChatToolsServer {
 
     public static let toolNames = ["create_routine", "list_routines", "ask_user", "share_plan", "react", "send_gif",
                                    "start_poll", "vote", "use_app", "done_with_app", SimulatorTool.name]
+
+    /// What a bot is offered: everything except the simulator unless it's switched on (see `ChatToolsRun.wantsSimulator`).
+    public static func tools(simulator: Bool) -> [[String: Any]] {
+        simulator ? allTools : allTools.filter { ($0["name"] as? String) != SimulatorTool.name }
+    }
+
+    public static var allTools: [[String: Any]] { tools }
 
     public static var tools: [[String: Any]] {
         let obj = "object", s = "string"

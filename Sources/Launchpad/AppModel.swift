@@ -145,6 +145,11 @@ final class SessionRegistry: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         return sessions[chat]?.contains(bot) ?? false
     }
+
+    func forget(chat: String, bot: String) {
+        lock.lock(); defer { lock.unlock() }
+        sessions[chat]?.remove(bot)
+    }
 }
 
 @MainActor
@@ -1187,12 +1192,18 @@ final class AppModel {
             return nil
         }
         let registry = sessionRegistry
+        groupStore.ensureHandoff(group.id)
         let orchestrator = GroupOrchestrator(
             group: group, bots: group.everyone.compactMap { bot($0) },
             history: SkillCommand.expand(messages(for: chatId), skills: skills),
             summaryPath: groupStore.summary(group.id).path, workspacePath: groupStore.workspace(group.id).path,
-            limits: RunLimitsStore(paths: paths).load(),
+            limits: RunLimitsStore(paths: paths).load(), handoffPath: groupStore.handoff(group.id).path,
+            budget: ContextBudgetStore(paths: paths).load(),
             hasSession: { registry.has(chat: chatId, bot: $0) },
+            resetSession: { [weak self] botId in
+                registry.forget(chat: chatId, bot: botId)
+                Task { @MainActor in self?.forgetSession(chatId: chatId, botId: botId) }
+            },
             runTurn: { [weak self] request in
                 guard let self else { return ChatMessage(role: .bot, botId: request.bot.id, status: .stopped) }
                 return await self.runBotTurn(chatId: chatId, bot: request.bot, prompt: request.prompt)
@@ -1509,6 +1520,13 @@ final class AppModel {
         var list = history
         while let last = list.last, last.role == .user { list.removeLast() }
         return list.last?.id
+    }
+
+    /// A group run dropped this bot's long session: the next turn starts fresh and resumes from the group's progress file.
+    func forgetSession(chatId: String, botId: String) {
+        guard var meta = chat(chatId), meta.sessions[botId] != nil else { return }
+        meta.sessions[botId] = nil
+        save(meta)
     }
 
     private func saveSession(_ sessionId: String?, chatId: String, botId: String, onBackup: Bool) {

@@ -1963,3 +1963,14 @@ A failed update check used to hide the toolbar button silently.
 - **Cause:** when you write while a group is working, the bot you address (or the lead) answers you as soon as the current turn ends. Any @mentions in that answer were never routed, so the work it handed on was dropped; the run carried on to the lead's review, which then reported nothing back from the team, and you had to nudge it. Quoting bot text (Nov 2026) wasn't involved: routing reads each reply as written.
 - **Fix:** bots @mentioned in an answer to you join the hand-off queue, in order, without repeats, and run straight after (the lead is never queued from an answer, as with member hand-offs).
 - **Tests:** 4 new (`HandOffTests`: a lead mentioning two bots runs both in order and their own hand-offs carry on; work handed on in an answer to you mid-run runs; a member answering you can hand on; a forged "Me (the user):" line still reaches the next bot quoted). Suite 738, 0 failures, 3 skips.
+
+### Fewer tokens across the team (2026-12-08)
+Where tokens go is in the shared workspace (`token-baseline.md`). The big fixed cost is each bot's MCP servers (47 of 51 load GitHub, Vercel, Playwright and Supabase); Launchpad's own injected text is small (about 600 tokens).
+- **Narrow context.** A worker bot in a group sees at most 6 messages (the lead 12), each cut at 1,500 characters, instead of up to 16 of 2,500: worst case about 2,300 tokens instead of about 10,000. What you last wrote, anything that names the bot, and the hand-off are always included. Saved in `context-budget.json` (data folder).
+- **`HANDOFF.md`** per group (Done / In progress / Next): created if missing, never overwritten, named in every bot's first turn, and workers update it.
+- **Session reset.** After 12 turns in one run a bot starts a fresh session and resumes from the files and its last few messages (setting; 0 is off).
+- **Short worker replies.** Bullets, no intro or recap, errors or at most 5 bullets instead of raw logs. The lead's messages to you and answers to you stay plain.
+- **The simulator tool** is only offered to bots that test or build phone apps (about 460 tokens a turn saved for the rest).
+- `InstructionAudit` flags a `CLAUDE.md` over 200 lines or a `MEMORY.md` over 8,000 characters (no UI yet).
+- **Not done:** per-role MCP defaults (needs Oscar), protecting `HANDOFF.md` from deletion, trimming bots' own `MEMORY.md`, and a measured before/after run. The saving is estimated from character counts, not engine token counts.
+- **Tests:** 13 new; suite 751, 0 failures, 3 skips.

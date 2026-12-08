@@ -48,6 +48,11 @@ extension AppModel {
             }
         }
         for request in result.routines { saveBotRoutine(request, chatId: chatId) }
+        for problem in result.problems {
+            let name = bot(botId)?.name ?? "A bot"
+            append(ChatMessage(role: .notice, text: "\(name) reported a problem: \(problem)"), to: chatId)
+            notifyNeedsYou(ReplyNotice(title: "\(name) reported a problem", body: problem, needsYou: false), chatId: chatId)
+        }
         if result.questionsShown { activity.record(.asked, bot: botId, chat: chatId, "Asked you a question") }
         return result.extras
     }

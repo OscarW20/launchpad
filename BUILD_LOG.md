@@ -2008,3 +2008,12 @@ UI for Backend's role defaults (744a224).
   - **Default:** `waitUntilReady` keeps its one-minute default for other callers.
 - **Profile:** one shared profile for all bots, as Oscar chose. Any bot with the Browser app is signed in wherever he is. Nothing reads the Keychain or saved passwords.
 - **Tests:** 1 new (`polls`, the wait length, the fallback note). Suite 768, 0 failures, 3 skips. Not tried in the running app: it needs a rebuild and restart.
+
+### Harness audit: plain prompts, real limits, report_problem (2026-12-08)
+From Anthropic's "Unhobbling agent harnesses" (8 Dec 2026).
+- **Audit of what Launchpad injects** (protocol text, chat-tool instructions, default bot instructions, every group turn instruction): no capital-letter boosters (IMPORTANT, MUST, NEVER…), no "think step by step" or "write out your reasoning", and the security rules (no secrets in files or chat, approvals, Full freedom wording) are plain sentences and stay as they were. The one scripted step was the chat-tool text telling every bot to call `share_plan` before any long task; plan cards are now only for when you ask to see a plan first (the tool description says the same), and "never say you can't send reactions" became a plain statement. A test now fails if boosters or scripted phrases come back.
+- **Real limits in each group run's prompt:** a short note (about 70 tokens) with the messages the bot is sent (6, or 12 for the lead), that long ones are cut in the middle, where `HANDOFF.md` is, the fresh session after N turns (left out when that's off), and the hand-off cap and the repeat stop. It reads the saved settings, so it's always true.
+- **`report_problem`:** a chat tool (every bot) for something wrong that you can't see, such as a missing file or a failed sign-in, most useful in scheduled routines. It shows as a notice in the chat and a notification, and it never waits for an answer (the bot is told to carry on with what it can). One sentence, 400 characters at most.
+- **Effort:** already set per bot (bot settings picker, passed to Claude's `--effort` and Codex's reasoning effort, with its own tests), so depth is set there and not by wording. Nothing new needed.
+- **Not run:** a real run with the new wording; whether bots use `report_problem` well is Tester's to watch in routines.
+- **Tests:** 9 new. Suite 776, 0 failures, 3 skips.

@@ -1385,6 +1385,11 @@ final class AppModel {
             // Without the server, the text fallback ([react: 🎉] …) in these instructions still works.
             system += "\n\n" + ChatToolsSetup.instructions
         }
+        if chat.kind == .group, let gid = chat.groupId {
+            let isLead = group(gid)?.lead == bot.id
+            system += "\n\n" + LimitsNote.text(budget: ContextBudgetStore(paths: paths).load(), limits: RunLimitsStore(paths: paths).load(),
+                                              isLead: isLead, handoffPath: groupStore.handoff(gid).path)
+        }
         // Skills the user has switched on for this chat (or its group): a short list, not the skills' text.
         let activeSkills = ActiveSkillsPrompt.section(ids: ActiveSkillsStore(paths: paths).active(for: chat), library: skills, paths: paths)
         if !activeSkills.isEmpty { system += "\n\n" + activeSkills.text }

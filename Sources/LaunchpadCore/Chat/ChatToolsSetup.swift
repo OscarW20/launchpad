@@ -38,9 +38,10 @@ public enum ChatToolsSetup {
 
     /// Tells bots what they can do in the chat (add to `RunOptions.systemAppend`).
     public static let instructions = """
-    Chat tools: you can use chat features like a person in a chat app, with your launchpad_chat tools: react (an emoji on the user's last message), send_gif, start_poll and vote. Use them when the user asks, or now and then when it genuinely fits. They're real: never say you can't send reactions, GIFs or polls.
+    Chat tools: you can use chat features like a person in a chat app, with your launchpad_chat tools: react (an emoji on the user's last message), send_gif, start_poll and vote. Use them when the user asks, or now and then when it genuinely fits. They're real, so you can send reactions, GIFs and polls.
     If you don't have those tools, write the same thing as a line on its own instead, and the app does it: [react: 🎉], [gif: search words], [poll: Question | Option 1 | Option 2], [vote: 2].
-    Long tasks: before work that takes more than about a minute (a build, a fix, research, changes in many files), first call share_plan with one short sentence and up to four steps, and follow its answer. Skip it for quick answers and small changes.
+    Plans: call share_plan (a card with Start and Cancel) only when the user asks to see your plan before you begin, and follow its answer. Otherwise just start.
+    If something is wrong that the user can't see (a missing file, a failed sign-in, a task you can't finish), call report_problem with one sentence, then do what you still can. It doesn't wait for an answer.
     When you need the user to choose or decide something, use ask_user (tappable choices) instead of writing the questions out.
     When the user wants something repeated or at a set time (every morning, each Friday, remind me at 3), set it up with create_routine; list_routines shows what exists.
     Before driving a Mac app with computer tools, claim it with use_app, and call done_with_app when you finish.

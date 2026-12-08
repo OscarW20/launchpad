@@ -16,6 +16,8 @@ public final class ChatToolsServer {
     public static let planTimeout: TimeInterval = 570
     /// App claims older than this are dropped.
     public static let claimLifetime: TimeInterval = 900
+    /// The longest a problem report is (it's a one-line notice).
+    public static let problemLimit = 400
 
     public let config: ChatToolsConfig
     private let fm: FileManager
@@ -116,6 +118,13 @@ public final class ChatToolsServer {
             return createRoutine(args)
         case "list_routines":
             return (listRoutines(), false)
+        case "report_problem":
+            let text = str(args["message"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return ("Say what's wrong in one sentence.", true) }
+            var a = ChatAction(tool: .reportProblem, message: String(text.prefix(Self.problemLimit)))
+            a.at = now()
+            guard append(a) else { return ("Couldn't pass that on right now. Say it in your reply instead.", true) }
+            return ("Reported: the user will see it. Carry on with whatever you can still do; don't wait for an answer.", false)
         case "use_app":
             return useApp(args)
         case "done_with_app":
@@ -303,7 +312,7 @@ public final class ChatToolsServer {
     // MARK: Tool list
 
     public static let toolNames = ["create_routine", "list_routines", "ask_user", "share_plan", "react", "send_gif",
-                                   "start_poll", "vote", "use_app", "done_with_app", SimulatorTool.name]
+                                   "start_poll", "vote", "use_app", "done_with_app", "report_problem", SimulatorTool.name]
 
     /// What a bot is offered: everything except the simulator unless it's switched on (see `ChatToolsRun.wantsSimulator`).
     public static func tools(simulator: Bool) -> [[String: Any]] {
@@ -343,7 +352,7 @@ public final class ChatToolsServer {
                     "required": ["question", "options"]] as [String: Any]] as [String: Any]] as [String: Any],
                 "required": ["questions"]] as [String: Any]],
             ["name": "share_plan",
-             "description": "Before a long task (more than about a minute: a build, a fix, research, changes in many files), show the user your plan as a card with Start and Cancel, and wait for the answer. Returns \"start\" (go ahead), that the user hasn't answered yet (don't start), \"cancel\" (don't start; ask in one sentence what they want instead), or the user's own words to follow. Not for quick answers or small changes.",
+             "description": "Show the user your plan as a card with Start and Cancel, and wait for the answer. Use it when the user asks to see a plan before you begin. Returns \"start\" (go ahead), that the user hasn't answered yet (don't start), \"cancel\" (don't start; ask in one sentence what they want instead), or the user's own words to follow.",
              "inputSchema": ["type": obj, "properties": [
                 "message": ["type": s, "description": "One short sentence: you're on it, and what the work is."],
                 "steps": ["type": "array", "items": ["type": s], "minItems": 1, "maxItems": 4, "description": "Up to four short steps, one line each."]] as [String: Any],
@@ -362,6 +371,9 @@ public final class ChatToolsServer {
                 "option": ["type": "integer", "minimum": 1, "description": "Option number, starting at 1"],
                 "reason": ["type": s, "description": "One short sentence on why"]] as [String: Any],
                 "required": ["option"]] as [String: Any]],
+            ["name": "report_problem",
+             "description": "Tell the user something is wrong that they can't see: a missing file, a failed sign-in, a task you can't finish. One sentence. It doesn't wait for an answer, so carry on with what you can. Use it most when nobody is watching, like a scheduled routine.",
+             "inputSchema": ["type": obj, "properties": ["message": ["type": s, "description": "What's wrong, and what would fix it"]], "required": ["message"]] as [String: Any]],
             ["name": "use_app",
              "description": "Before using a Mac app with your computer tools, claim it so teammates don't use the same app at the same time. Returns ok, or who is using it.",
              "inputSchema": ["type": obj, "properties": [

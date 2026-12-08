@@ -69,6 +69,8 @@ public struct ChatActionResult: Equatable, Sendable {
     public var planShown = false
     /// A question card just appeared.
     public var questionsShown = false
+    /// Problems bots reported (`report_problem`): show each as a notice. None of them waits for an answer.
+    public var problems: [String] = []
 }
 
 /// Turns chat actions into chat changes. Pure: the app saves and shows the result.
@@ -117,6 +119,9 @@ public enum ChatActionApplier {
                 result.planShown = true
             case .createRoutine:
                 if let r = a.routine { result.routines.append(r) }
+            case .reportProblem:
+                let text = (a.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { result.problems.append(text) }
             }
         }
         result.changed = order.compactMap { working[$0] }

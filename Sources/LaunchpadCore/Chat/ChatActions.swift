@@ -21,6 +21,8 @@ public struct ChatAction: Codable, Equatable, Sendable {
         case askUser = "ask_user"
         case sharePlan = "share_plan"
         case createRoutine = "create_routine"
+        /// A bot telling you something is wrong that you couldn't otherwise see (a missing file, a failed sign-in). Never blocks it.
+        case reportProblem = "report_problem"
     }
 
     public var id: String

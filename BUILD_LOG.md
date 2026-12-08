@@ -2000,3 +2000,11 @@ UI for Backend's role defaults (744a224).
 - **Bot editor › Tools and apps** (was Connectors): the same per-app switches, now with a one-line size note under GitHub, Vercel, Supabase and Playwright (`RoleToolDefaults.weightNote`, tool counts not tokens).
 - **Settings › Tools and apps:** says whether the role defaults were applied and to how many bots, with **Undo Role Defaults** (and **Apply Role Defaults Again** after an undo). Shows how many bots changed.
 - **Tests:** UI only; suite 767, 0 failures, 3 skips. Not tried in the running app, nor against the real migration.
+
+### Shared browser: replies wait for it instead of using a throwaway one (Backend, 2026-12-08)
+- **Problem:** bots kept losing sign-ins and the site-password cookie between replies. `prepareRun` gave a reply the shared browser (one Playwright server, saved profile in `.launchpad/browser-profile`) only if it was *already* answering. Otherwise `readyURL()` started it, returned nil, and that reply silently ran its own stdio browser, which forgets everything when the reply ends.
+- **Change:** after `prepareRun`, both kinds of reply (chat turns and side questions) call `attachSharedBrowser`. If the bot has the Browser app and the shared server isn't ready yet, it awaits `waitUntilReady(seconds: SharedBrowser.runWaitSeconds)`, which is 20 s, polled every 0.5 s, and opens the browser on the app's own session.
+  - **Fallback:** only if the server can't start does the reply use its own browser. That's logged under `Launchpad/browser` in Console ("Shared browser not ready after 20s…").
+  - **Default:** `waitUntilReady` keeps its one-minute default for other callers.
+- **Profile:** one shared profile for all bots, as Oscar chose. Any bot with the Browser app is signed in wherever he is. Nothing reads the Keychain or saved passwords.
+- **Tests:** 1 new (`polls`, the wait length, the fallback note). Suite 768, 0 failures, 3 skips. Not tried in the running app: it needs a rebuild and restart.

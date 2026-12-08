@@ -3,6 +3,7 @@ import SwiftUI
 import AppKit
 import Observation
 import LaunchpadCore
+import os
 
 enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     case chats, office, bots, groups, hire, skills, connectors, tasks, workflows, routines, settings
@@ -1418,6 +1419,22 @@ final class AppModel {
         return setup
     }
 
+    /// A reply with the Browser app that didn't find the shared browser ready (it's starting, or restarting) waits for it, up to
+    /// `SharedBrowser.runWaitSeconds`, instead of quietly using a browser of its own that forgets sign-ins when the reply ends.
+    /// Only if the shared one can't start does the reply fall back, and that's logged.
+    func attachSharedBrowser(_ setup: inout RunSetup, bot: Bot) async {
+        guard setup.options.sharedBrowserURL == nil,
+              let browser = setup.options.connectors.first(where: SharedBrowser.isBrowser) else { return }
+        if let url = await SharedBrowserHost.shared.waitUntilReady(for: browser, locator: runner.locator, paths: paths,
+                                                                   seconds: SharedBrowser.runWaitSeconds) {
+            setup.options.sharedBrowserURL = url
+        } else {
+            Self.browserLog.notice("\(SharedBrowser.fallbackNote(bot: bot.name, waitedSeconds: SharedBrowser.runWaitSeconds), privacy: .public)")
+        }
+    }
+
+    static let browserLog = Logger(subsystem: "Launchpad", category: "browser")
+
     /// Runs one bot in a chat, streams its reply into the chat, saves it, and returns it.
     func runBotTurn(chatId: String, bot original: Bot, prompt: String, allowFreshRetry: Bool = true,
                     context: TurnContext = TurnContext()) async -> ChatMessage {
@@ -1426,7 +1443,8 @@ final class AppModel {
         let bot = context.backup.map { original.running(on: $0) } ?? original
         let history = messages(for: chatId)
         let runId = UUID().uuidString.lowercased()
-        let setup = prepareRun(for: bot, chat: meta, runId: runId)
+        var setup = prepareRun(for: bot, chat: meta, runId: runId)
+        if setup.refusal == nil { await attachSharedBrowser(&setup, bot: bot) }
         if let refusal = setup.refusal {
             let m = ChatMessage(role: .bot, botId: bot.id, status: .failed, failure: RunFailure(kind: .unknown, message: refusal))
             append(m, to: chatId)

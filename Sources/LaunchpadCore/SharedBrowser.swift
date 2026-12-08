@@ -17,6 +17,20 @@ public enum SharedBrowser {
     /// Where bots reach the shared server.
     public static func url(port: Int) -> String { "http://localhost:\(port)/mcp" }
 
+    /// How long a reply waits for the shared server before falling back to a browser of its own (which forgets sign-ins
+    /// when the reply ends). Long enough for a server that's starting; short enough that a broken one doesn't stall a reply.
+    public static let runWaitSeconds: Double = 20
+    /// How often the wait checks.
+    public static let pollSeconds: Double = 0.5
+
+    /// Checks to make in `seconds` (at least one).
+    public static func polls(seconds: Double) -> Int { max(1, Int((seconds / pollSeconds).rounded(.up))) }
+
+    /// The line logged when a reply has to use a throwaway browser.
+    public static func fallbackNote(bot: String, waitedSeconds: Double) -> String {
+        "Shared browser not ready after \(Int(waitedSeconds))s: \(bot)'s reply uses a browser of its own, so sign-ins in it end with the reply."
+    }
+
     /// The arguments to start the shared server, from the connector's own (keeps its package/version and your flags,
     /// drops ones that clash with sharing).
     public static func serverArguments(from c: Connector, port: Int, profileDir: String) -> [String] {

@@ -96,10 +96,13 @@ public struct RunOptions: Equatable, Sendable {
 
 public enum EngineCommand {
     /// Built-in tools offered on lean runs (MCP apps come on top). Skill keeps skills working; Task keeps helpers.
-    public static let leanTools = ["Read", "Edit", "Write", "Bash", "Glob", "Grep", "WebFetch", "WebSearch", "TodoWrite", "Skill", "Task"]
+    /// ToolSearch lets Claude Code leave a big app's tool definitions out of the prompt and look them up when needed: without
+    /// it every tool of every connected app is sent, in full, at the start of each session (about 270 tokens a tool; measured
+    /// with the real Claude Code on a 108-tool test server: 42,700 tokens of prompt without it, 16,100 with it).
+    public static let leanTools = ["Read", "Edit", "Write", "Bash", "Glob", "Grep", "WebFetch", "WebSearch", "TodoWrite", "Skill", "Task", "ToolSearch"]
 
     /// Tools a read-only Claude bot may use without asking.
-    static let claudeReadOnlyTools = ["Read", "Grep", "Glob", "WebSearch", "WebFetch", "TodoWrite"]
+    static let claudeReadOnlyTools = ["Read", "Grep", "Glob", "WebSearch", "WebFetch", "TodoWrite", "ToolSearch"]
     static let claudeWriteTools = ["Edit", "MultiEdit", "Write", "NotebookEdit", "Bash"]
 
     /// Builds the command for a bot.

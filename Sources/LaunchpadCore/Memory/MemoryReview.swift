@@ -552,3 +552,19 @@ public final class MemoryReviewer: @unchecked Sendable {
         }
     }
 }
+
+/// When the app may start a background memory pass. They're cheap, but each one is a cold model call, and right after launch
+/// there can be a backlog of quiet chats from yesterday: they shouldn't land on top of your first task of the day.
+public enum MemoryPassGate {
+    /// Quiet-chat passes wait this long after the app opens.
+    public static let launchDelay: TimeInterval = 15 * 60
+
+    /// `requested` passes (you compacted or started a new thread) are your own action, so only a running reply holds them.
+    public static func allows(_ reason: MemoryPassTicket.Reason, now: Date, launchedAt: Date, anyChatRunning: Bool) -> Bool {
+        if anyChatRunning { return false }
+        switch reason {
+        case .requested: return true
+        case .quiet: return now.timeIntervalSince(launchedAt) >= launchDelay
+        }
+    }
+}

@@ -1881,12 +1881,15 @@ final class AppModel {
     }
 
     @ObservationIgnored private var memoryTask: Task<Void, Never>?
+    /// When this copy of the app opened (memory passes for old chats wait a while, so they don't add to your first task).
+    @ObservationIgnored private let launchedAt = Date()
 
     /// Runs at most one memory pass when a chat has gone quiet.
     private func checkMemory() {
         guard memoryTask == nil else { return }
         let busy = Set(chats.map(\.id).filter { isRunning($0) })
-        guard let ticket = reviewer.duePasses(busy: busy).first, let bot = bot(ticket.botId) else { return }
+        guard let ticket = reviewer.duePasses(busy: busy).first, let bot = bot(ticket.botId),
+              MemoryPassGate.allows(ticket.reason, now: Date(), launchedAt: launchedAt, anyChatRunning: !busy.isEmpty) else { return }
         loadMessagesIfNeeded(ticket.chatId)
         let msgs = messages(for: ticket.chatId)
         let names = Dictionary(bots.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })

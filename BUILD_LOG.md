@@ -2031,3 +2031,11 @@ From Anthropic's "Unhobbling agent harnesses" (8 Dec 2026).
 - **Checked, not changed:** every bot in a group gets the group's skills plus the chat's (the section is built from the chat the run belongs to); the section's path opens the same text `/name` sends inline.
 - **Not run:** a full bot turn in a group with a skill on; Tester has that.
 - **Tests:** 7 new. Suite 791, 0 failures, 3 skips.
+
+### First-task cost: app tool definitions are looked up on demand (2026-12-09)
+- **Cause** (measured with the real Claude Code 2.1.323, dummy data, a stub MCP server): a bot's first turn writes its whole start-up to the prompt cache: Claude Code's own prompt and tools (about 15,000 tokens), our instructions, and **every tool of every connected app in full, at about 270 tokens each**, because the lean tool list left out `ToolSearch`, the tool Claude Code needs to defer them. With four heavy apps on 47 of 51 bots that is 80,000+ tokens of tool definitions per bot per cold start, so one group task with several bots writes hundreds of thousands. Later turns read it back cheaply, which is the levelling off.
+- **Fix:** `ToolSearch` is now in the lean tool list (and the read-only allow list). On a 108-tool test server the start-up fell from 42,700 to 16,100 tokens, and a deferred tool was found and called with the app's usual `mcp__` pre-approval and no denials. Small apps aren't deferred (Claude Code only defers big ones).
+- **Also:** memory passes for quiet chats wait 15 minutes after launch and never run while any chat is working, so a backlog from yesterday can't land on the first task.
+- **Checked, no change:** the cache lifetime (a cache entry was still read in full after 5.5 minutes idle), the 12-turn session reset (a new session with the same start-up text read it all from the cache), the routines (one enabled, weekly), updater (git fetch only).
+- **Not verified:** the real GitHub, Vercel, Supabase and Playwright servers (the saving is projected from the stub), that bots find the right tool through search every time, and the real before and after on the usage meter. Details: `token-cold-start.md` in the shared workspace.
+- **Tests:** 5 new; suite 795, 0 failures, 3 skips.

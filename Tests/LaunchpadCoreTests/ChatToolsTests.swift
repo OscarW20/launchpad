@@ -285,7 +285,7 @@ final class ChatToolsTests: XCTestCase {
         let roInv = ChatToolsSetup.allowingChatTools(ChatToolsSetup.allowingChatTools(
             EngineCommand.invocation(for: ro, prompt: "hi", botDirectory: paths.botDir("r"), sessionId: nil, options: o)))
         XCTAssertEqual(roInv.arguments.filter { $0 == "--allowedTools" }.count, 1)
-        XCTAssertTrue(roInv.arguments[roInv.arguments.firstIndex(of: "--allowedTools")! + 1].hasSuffix(",TodoWrite,mcp__notion,mcp__launchpad_chat"))
+        XCTAssertTrue(roInv.arguments[roInv.arguments.firstIndex(of: "--allowedTools")! + 1].hasSuffix(",TodoWrite,ToolSearch,mcp__notion,mcp__launchpad_chat"))
         // Codex is untouched.
         let cx = Bot(id: "c", name: "C", engine: .codex)
         let cxInv = EngineCommand.invocation(for: cx, prompt: "hi", botDirectory: paths.botDir("c"), sessionId: nil, options: o)

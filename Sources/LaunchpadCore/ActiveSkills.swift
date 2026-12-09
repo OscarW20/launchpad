@@ -246,3 +246,28 @@ public enum DesignSkills {
         return skills.sorted { rank($0) != rank($1) ? rank($0) < rank($1) : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 }
+
+/// What a Claude bot may read (never write) so it can open a skill's file. Claude Code, run with nobody to click "Allow",
+/// refuses to read outside the bot's own folder, and a skill lives in the library (`~/Launchpad/skills`), reached from a bot's
+/// folder through links. Giving the folder as an extra working folder would also let the bot edit the library, so this grants
+/// read only. Both the library and the bot's link folders need it (checked with the real Claude Code, 2.1).
+public enum SkillAccess {
+    /// Absolute folders, each as written and as the system resolves it (/tmp is /private/tmp on a Mac), without repeats.
+    public static func readFolders(botDir: URL, paths: LaunchpadPaths) -> [String] {
+        var folders = [paths.skills.path]
+        for sub in SkillLinker.linkFolders { folders.append(botDir.appendingPathComponent(sub, isDirectory: true).path) }
+        var out: [String] = []
+        for f in folders {
+            for candidate in [f, BotSandbox.real(f)] where candidate.hasPrefix("/") && !out.contains(candidate)
+                && !candidate.contains(where: { ",()".contains($0) }) {
+                out.append(candidate)
+            }
+        }
+        return out
+    }
+
+    /// The `--allowedTools` entries for those folders: `Read(//Users/me/Launchpad/skills/**)` (a double slash means absolute).
+    public static func readRules(_ folders: [String]) -> [String] {
+        folders.filter { $0.hasPrefix("/") }.map { "Read(/\($0)/**)" }
+    }
+}

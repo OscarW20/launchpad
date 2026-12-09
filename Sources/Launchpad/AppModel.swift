@@ -1393,7 +1393,11 @@ final class AppModel {
         }
         // Skills the user has switched on for this chat (or its group): a short list, not the skills' text.
         let activeSkills = ActiveSkillsPrompt.section(ids: ActiveSkillsStore(paths: paths).active(for: chat), library: skills, paths: paths)
-        if !activeSkills.isEmpty { system += "\n\n" + activeSkills.text }
+        if !activeSkills.isEmpty {
+            system += "\n\n" + activeSkills.text
+            o.resumeNote = activeSkills.text
+        }
+        if bot.engine == .claude { o.readFolders = SkillAccess.readFolders(botDir: paths.botDir(bot.id), paths: paths) }
         let team = TeamNotes.teamLine(for: bot, others: bots, paths: paths)
         if !team.isEmpty { system += "\n\n" + team }
         // "Use this Mac": the computer tools, gated by the guard's "Use your Mac" category. Not for side questions.

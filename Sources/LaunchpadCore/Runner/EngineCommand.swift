@@ -41,6 +41,11 @@ public struct RunOptions: Equatable, Sendable {
     public var addDirectories: [URL] = []
     /// Launchpad's rules (approvals, secrets). Claude: system prompt. Codex: sent with the first message.
     public var systemAppend: String?
+    /// Folders a Claude bot may read but not write (the skills library and the bot's skill links): see `SkillAccess`.
+    public var readFolders: [String] = []
+    /// A short note a resumed Codex thread is given again (Codex only gets `systemAppend` on a thread's first turn), such as
+    /// the skills switched on since.
+    public var resumeNote: String?
     /// When true, only `connectors` are available as MCP servers.
     public var manageConnectors = false
     public var connectors: [Connector] = []
@@ -166,16 +171,17 @@ public enum EngineCommand {
         // The bot's connected apps are pre-approved here; Launchpad's guard still asks you before anything
         // that sends, deletes, spends or changes shared systems, per the bot's rules.
         let appTools = options.connectors.map { "mcp__\($0.serverKey)" }
+        let readRules = SkillAccess.readRules(options.readFolders)
         switch permission {
         case .readOnly:
             args += ["--permission-mode", "default",
-                     "--allowedTools", (claudeReadOnlyTools + appTools).joined(separator: ","),
+                     "--allowedTools", (claudeReadOnlyTools + appTools + readRules).joined(separator: ","),
                      "--disallowedTools", claudeWriteTools.joined(separator: ",")]
         case .editWorkspace:
             args += ["--permission-mode", "acceptEdits"]
             // With the live guard on, commands are allowed too: the guard lets work inside the bot's own
             // folders through and asks you about anything outside them or anything risky.
-            var allowed = appTools
+            var allowed = appTools + readRules
             if options.guardHook != nil { allowed.insert("Bash", at: 0) }
             if !allowed.isEmpty { args += ["--allowedTools", allowed.joined(separator: ",")] }
         case .fullAccess:
@@ -241,6 +247,8 @@ public enum EngineCommand {
         var input = prompt
         if !resuming, let append = options.systemAppend, !append.isEmpty {
             input = "<launchpad-rules>\n\(append)\n</launchpad-rules>\n\n\(prompt)"
+        } else if resuming, let note = options.resumeNote, !note.isEmpty {
+            input = "<launchpad-rules>\n\(note)\n</launchpad-rules>\n\n\(prompt)"
         }
         // Our sandbox goes around Codex only when Codex runs without its own (macOS can't nest them).
         let outer = args.contains("--dangerously-bypass-approvals-and-sandbox") ? options.sandboxProfile : nil

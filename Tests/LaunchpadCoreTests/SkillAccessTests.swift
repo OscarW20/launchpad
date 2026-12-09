@@ -128,3 +128,65 @@ final class SkillAccessTests: XCTestCase {
         XCTAssertEqual(EngineCommand.codex(prompt: "next", botDirectory: botDir, model: nil, permission: .editWorkspace, threadId: "t1", options: o).stdin, "next")
     }
 }
+
+/// A skill switched on after a bot's session began still reaches it (a resumed session ignores a new system prompt), and
+/// block-style descriptions are read as their text.
+final class SkillNoteTests: XCTestCase {
+    func testASkillSwitchedOnLaterIsToldOnTheNextResumedTurnOnceOnly() {
+        let t = SkillNoteTracker()
+        t.began(chat: "c", bot: "ava", ids: [])
+        XCTAssertNil(t.noteForResumedTurn(chat: "c", bot: "ava", ids: [], text: ""), "nothing changed")
+        XCTAssertEqual(t.noteForResumedTurn(chat: "c", bot: "ava", ids: ["caveman"], text: "SECTION"), "SECTION")
+        XCTAssertNil(t.noteForResumedTurn(chat: "c", bot: "ava", ids: ["caveman"], text: "SECTION"), "not repeated every turn")
+        XCTAssertEqual(t.noteForResumedTurn(chat: "c", bot: "ava", ids: ["caveman", "x"], text: "BOTH"), "BOTH", "changed again")
+        XCTAssertTrue(t.noteForResumedTurn(chat: "c", bot: "ava", ids: [], text: "")?.contains("switched off") ?? false)
+        XCTAssertNil(t.noteForResumedTurn(chat: "c", bot: "ava", ids: [], text: ""))
+    }
+
+    func testEachBotAndChatIsTrackedOnItsOwn() {
+        let t = SkillNoteTracker()
+        t.began(chat: "c", bot: "lead", ids: ["a"])
+        XCTAssertNil(t.noteForResumedTurn(chat: "c", bot: "lead", ids: ["a"], text: "T"))
+        XCTAssertEqual(t.noteForResumedTurn(chat: "c", bot: "dev", ids: ["a"], text: "T"), "T", "a bot that never heard of it is told")
+        XCTAssertEqual(t.noteForResumedTurn(chat: "other", bot: "lead", ids: ["a"], text: "T"), "T")
+    }
+
+    func testAfterARestartASessionWithSkillsOnIsToldOnce() {
+        let t = SkillNoteTracker()
+        XCTAssertEqual(t.noteForResumedTurn(chat: "c", bot: "ava", ids: ["caveman"], text: "T"), "T")
+        XCTAssertNil(t.noteForResumedTurn(chat: "c", bot: "ava", ids: ["caveman"], text: "T"))
+        XCTAssertNil(SkillNoteTracker().noteForResumedTurn(chat: "c", bot: "ava", ids: [], text: ""), "and nothing on says nothing")
+    }
+
+    func testAResumedClaudeTurnCarriesTheNoteInTheMessage() {
+        var o = RunOptions()
+        o.systemAppend = "System text"
+        o.resumeNote = "Skills now on: caveman"
+        let dir = URL(fileURLWithPath: "/tmp/bot")
+        let resumed = EngineCommand.claude(prompt: "build it", botDirectory: dir, model: nil, permission: .editWorkspace, sessionId: "s1", options: o)
+        XCTAssertTrue(resumed.stdin.hasPrefix("<launchpad-rules>\nSkills now on: caveman\n</launchpad-rules>"))
+        XCTAssertTrue(resumed.stdin.hasSuffix("build it"))
+        let fresh = EngineCommand.claude(prompt: "build it", botDirectory: dir, model: nil, permission: .editWorkspace, sessionId: nil, options: o)
+        XCTAssertEqual(fresh.stdin, "build it", "a new session has it in the system prompt")
+        XCTAssertTrue(fresh.arguments.contains("--append-system-prompt"))
+        o.resumeNote = nil
+        XCTAssertEqual(EngineCommand.claude(prompt: "x", botDirectory: dir, model: nil, permission: .editWorkspace, sessionId: "s1", options: o).stdin, "x")
+    }
+
+    private func front(_ d: String) -> SkillFile.Parsed { SkillFile.parse("---\nname: caveman\n\(d)\n---\n\n# Body\n") }
+
+    func testBlockDescriptionsAreReadAsTheirText() {
+        XCTAssertEqual(front("description: >-\n  Terse caveman voice: answer first.\n  Use when the user says /caveman.").description,
+                       "Terse caveman voice: answer first. Use when the user says /caveman.")
+        XCTAssertEqual(front("description: |\n  Line one\n  Line two").description, "Line one Line two")
+        XCTAssertEqual(front("description: >\n  folded text\n\n  more").description, "folded text more")
+        XCTAssertEqual(front("description: plain wraps\n  onto the next line").description, "plain wraps onto the next line")
+        XCTAssertEqual(front("description: \"quoted one\"").description, "quoted one")
+        XCTAssertEqual(front("description: Use for X").description, "Use for X")
+        XCTAssertEqual(front("description: >-\n  text").name, "caveman")
+        XCTAssertEqual(SkillFile.parse("---\nname: a\ndescription: >-\n  hi there\nlicense: MIT\n---\nbody").body, "body")
+        // A key after the block isn't swallowed into it, and a nested key isn't read as a top-level one.
+        let p = SkillFile.parse("---\ndescription: >-\n  hi\nname: later\nmetadata:\n  name: nested\n---\nb")
+        XCTAssertEqual(p.description, "hi"); XCTAssertEqual(p.name, "later")
+    }
+}

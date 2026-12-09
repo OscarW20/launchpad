@@ -1393,9 +1393,15 @@ final class AppModel {
         }
         // Skills the user has switched on for this chat (or its group): a short list, not the skills' text.
         let activeSkills = ActiveSkillsPrompt.section(ids: ActiveSkillsStore(paths: paths).active(for: chat), library: skills, paths: paths)
-        if !activeSkills.isEmpty {
-            system += "\n\n" + activeSkills.text
-            o.resumeNote = activeSkills.text
+        if !activeSkills.isEmpty { system += "\n\n" + activeSkills.text }
+        // A session reads its system prompt once. A new session starts with the list in it; a resumed one is told in its
+        // message when the list has changed (including a skill switched on after the session began), then not again.
+        if bot.engine.isAgent {
+            if sessionId(chat: chat.id, bot: bot.id) == nil {
+                skillNotes.began(chat: chat.id, bot: bot.id, ids: activeSkills.skillIds)
+            } else {
+                o.resumeNote = skillNotes.noteForResumedTurn(chat: chat.id, bot: bot.id, ids: activeSkills.skillIds, text: activeSkills.text)
+            }
         }
         if bot.engine == .claude { o.readFolders = SkillAccess.readFolders(botDir: paths.botDir(bot.id), paths: paths) }
         let team = TeamNotes.teamLine(for: bot, others: bots, paths: paths)
@@ -1881,6 +1887,11 @@ final class AppModel {
     }
 
     @ObservationIgnored private var memoryTask: Task<Void, Never>?
+    /// Which skills each bot's session has been told about (see `SkillNoteTracker`).
+    @ObservationIgnored let skillNotes = SkillNoteTracker()
+
+    /// The engine session a bot has in a chat, if any.
+    private func sessionId(chat chatId: String, bot botId: String) -> String? { chat(chatId)?.sessions[botId] }
     /// When this copy of the app opened (memory passes for old chats wait a while, so they don't add to your first task).
     @ObservationIgnored private let launchedAt = Date()
 

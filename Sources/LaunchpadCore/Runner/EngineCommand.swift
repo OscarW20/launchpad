@@ -43,8 +43,8 @@ public struct RunOptions: Equatable, Sendable {
     public var systemAppend: String?
     /// Folders a Claude bot may read but not write (the skills library and the bot's skill links): see `SkillAccess`.
     public var readFolders: [String] = []
-    /// A short note a resumed Codex thread is given again (Codex only gets `systemAppend` on a thread's first turn), such as
-    /// the skills switched on since.
+    /// A short note for a resumed session. Neither Claude nor Codex takes a changed system prompt on resume, so what changed
+    /// since the session began (the skills switched on or off) goes in the message instead.
     public var resumeNote: String?
     /// When true, only `connectors` are available as MCP servers.
     public var manageConnectors = false
@@ -203,7 +203,13 @@ public enum EngineCommand {
                                                         sandboxed: options.sandboxProfile != nil) {
             args += ["--settings", settings]
         }
-        return EngineInvocation(engine: .claude, arguments: args, stdin: prompt, workingDirectory: botDirectory,
+        // A resumed Claude session keeps the system prompt it started with and ignores a new `--append-system-prompt`
+        // (checked with Claude Code 2.1), so what changed since, such as skills switched on, goes in the message itself.
+        var input = prompt
+        if let sessionId, !sessionId.isEmpty, !options.forkSession, let note = options.resumeNote, !note.isEmpty {
+            input = "<launchpad-rules>\n\(note)\n</launchpad-rules>\n\n\(prompt)"
+        }
+        return EngineInvocation(engine: .claude, arguments: args, stdin: input, workingDirectory: botDirectory,
                                 plannedSessionId: planned,
                                 environment: EngineCompaction.environment(options.environment, engine: .claude, settings: options.autoCompact),
                                 sandboxProfile: options.sandboxProfile)

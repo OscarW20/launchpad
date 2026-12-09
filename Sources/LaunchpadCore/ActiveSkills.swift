@@ -271,3 +271,43 @@ public enum SkillAccess {
         folders.filter { $0.hasPrefix("/") }.map { "Read(/\($0)/**)" }
     }
 }
+
+/// Which skills each bot's session was last told about. A session only reads its system prompt once, so when the skills
+/// change the bot is told in its next message, once, and not again until they change.
+public final class SkillNoteTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var told: [String: [String]] = [:]
+
+    public init() {}
+
+    static func key(chat: String, bot: String) -> String { chat + "|" + bot }
+
+    /// What to put in a resumed turn's message, or nil when the bot already has the current list. `ids` are the skills now on
+    /// (the ones that exist), `text` the section for them (empty when none are on).
+    public func noteForResumedTurn(chat: String, bot: String, ids: [String], text: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        let key = Self.key(chat: chat, bot: bot)
+        if let last = told[key] {
+            guard last != ids else { return nil }
+        } else if ids.isEmpty {
+            // Never told and nothing on: the session may have begun with skills (before an app restart), so say so only if
+            // there's something to say. Nothing is on, and nothing is known to be on.
+            told[key] = ids
+            return nil
+        }
+        told[key] = ids
+        return ids.isEmpty ? "The user has switched off all the skills they had on for this chat. Stop applying them unless asked." : text
+    }
+
+    /// A session began with this list in its system prompt (so it needn't be repeated).
+    public func began(chat: String, bot: String, ids: [String]) {
+        lock.lock(); defer { lock.unlock() }
+        told[Self.key(chat: chat, bot: bot)] = ids
+    }
+
+    /// The session is gone (a new thread, a reset): the next first turn tells it again.
+    public func forget(chat: String, bot: String) {
+        lock.lock(); defer { lock.unlock() }
+        told[Self.key(chat: chat, bot: bot)] = nil
+    }
+}

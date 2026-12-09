@@ -27,15 +27,33 @@ public enum SkillFile {
         guard let end = rest.range(of: "\n---") else { return Parsed(name: nil, description: nil, body: normalized) }
         var name: String?
         var description: String?
-        for line in rest[rest.startIndex..<end.lowerBound].split(separator: "\n") {
-            guard let colon = line.firstIndex(of: ":") else { continue }
+        let lines = rest[rest.startIndex..<end.lowerBound].split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var i = 0
+        while i < lines.count {
+            let line = lines[i]
+            i += 1
+            // Only top-level keys: an indented line belongs to the key above it.
+            guard let first = line.first, first != " ", first != "\t", let colon = line.firstIndex(of: ":") else { continue }
             let key = line[line.startIndex..<colon].trimmingCharacters(in: .whitespaces).lowercased()
             var value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-            if value.count >= 2, let f = value.first, (f == "\"" || f == "'"), value.last == f {
-                value = String(value.dropFirst().dropLast())
+            // The lines indented under it: a block (`>-`, `|`) or a plain value that wraps onto the next lines.
+            var continuation: [String] = []
+            while i < lines.count, lines[i].first == " " || lines[i].first == "\t" || lines[i].trimmingCharacters(in: .whitespaces).isEmpty {
+                continuation.append(lines[i].trimmingCharacters(in: .whitespaces))
+                i += 1
             }
-            if key == "name" { name = value }
-            if key == "description" { description = value }
+            let marker = value.count <= 3 && value.hasPrefix(">") || value.count <= 3 && value.hasPrefix("|")
+            if marker { value = "" }
+            if key == "name" || key == "description" {
+                var parts = value.isEmpty ? [] : [value]
+                parts += continuation.filter { !$0.isEmpty }
+                value = parts.joined(separator: " ")
+                if value.count >= 2, let f = value.first, (f == "\"" || f == "'"), value.last == f {
+                    value = String(value.dropFirst().dropLast())
+                }
+                if key == "name" { name = value }
+                if key == "description" { description = value }
+            }
         }
         var body = String(rest[end.upperBound...])
         if let nl = body.firstIndex(of: "\n") { body = String(body[body.index(after: nl)...]) } else { body = "" }

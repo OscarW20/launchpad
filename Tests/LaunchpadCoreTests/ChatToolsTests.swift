@@ -276,7 +276,7 @@ final class ChatToolsTests: XCTestCase {
         let bot = Bot(id: "planner", name: "Planner", permission: .editWorkspace)
         let inv = ChatToolsSetup.allowingChatTools(EngineCommand.invocation(for: bot, prompt: "hi", botDirectory: paths.botDir("planner"), sessionId: nil, options: o))
         let i = try XCTUnwrap(inv.arguments.firstIndex(of: "--allowedTools"))
-        XCTAssertEqual(inv.arguments[i + 1], "mcp__notion,mcp__launchpad_chat", "the bot's apps and the chat tools are pre-approved")
+        XCTAssertEqual(inv.arguments[i + 1], "WebSearch,WebFetch,mcp__notion,mcp__launchpad_chat", "the bot's apps and the chat tools are pre-approved")
         let mcp = inv.arguments[try XCTUnwrap(inv.arguments.firstIndex(of: "--mcp-config")) + 1]
         XCTAssertTrue(mcp.contains("launchpad_chat") && mcp.contains("notion"))
 

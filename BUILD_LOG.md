@@ -2220,3 +2220,10 @@ A live view of the app's Chrome beside the chat, like the simulator pane. Off by
 - **App:** `ChromeViewClient` (CDP over a WebSocket to Chrome's browser endpoint, as the user, not through the bots' proxy), `ChromeViewCenter` and `ChromeViewPane` (tab strip, address bar, back/forward/reload, new/close tab, bring Chrome forward, input view that maps your mouse, scroll and keys to the page).
 - **Checked outside the app** against a throwaway headless Chrome on port 9444 (client check in `workspace/browser-spike/`): frames, click, typing, Command+A, Backspace, wheel, stop. Not checked: the pane in the running app, passkeys (the pane can't show Chrome's native prompts; see `workspace/browser-spike.md`).
 - **Tests:** suite 896, 0 failures, 4 skips.
+
+## Fix: web search silently refused for workspace bots
+
+- Symptom: a bot with "edit workspace" permission (e.g. Content Strategist) had WebSearch refused with no approval card.
+- Cause: read-only bots pre-approve WebSearch/WebFetch, but edit-workspace bots didn't. A headless run can't show Claude Code's "Allow" prompt, and the guard had no objection, so no Launchpad card was made either: a silent refusal.
+- Fix: `--allowedTools` for edit-workspace runs now always includes WebSearch and WebFetch. The guard still runs on them.
+- Tests: existing argument test updated; full suite run. Not tried live until Oscar updates.

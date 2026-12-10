@@ -9,7 +9,7 @@ final class EngineCommandTests: XCTestCase {
         let inv = EngineCommand.invocation(for: bot, prompt: "--help me", botDirectory: dir, sessionId: nil, newSessionId: { "new-id" })
         XCTAssertEqual(inv.arguments, [
             "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-            "--session-id", "new-id", "--permission-mode", "acceptEdits",
+            "--session-id", "new-id", "--permission-mode", "acceptEdits", "--allowedTools", "WebSearch,WebFetch",
         ])
         XCTAssertEqual(inv.stdin, "--help me", "the prompt goes on stdin, never as an argument")
         XCTAssertEqual(inv.workingDirectory, dir)

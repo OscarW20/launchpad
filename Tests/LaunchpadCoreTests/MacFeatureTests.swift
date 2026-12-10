@@ -82,7 +82,7 @@ final class MacFeatureTests: XCTestCase {
         let inv = EngineCommand.invocation(for: bot, prompt: "hi", botDirectory: paths.botDir("p"), sessionId: nil)
         let both = ComputerUse.allowingComputer(ChatToolsSetup.allowingChatTools(inv))
         let i = both.arguments.firstIndex(of: "--allowedTools")!
-        XCTAssertEqual(both.arguments[i + 1], "mcp__launchpad_chat,mcp__computer")
+        XCTAssertEqual(both.arguments[i + 1], "WebSearch,WebFetch,mcp__launchpad_chat,mcp__computer")
         XCTAssertEqual(ComputerUse.allowingComputer(both), both, "added once")
         let codex = EngineCommand.invocation(for: Bot(id: "c", name: "C", engine: .codex), prompt: "hi",
                                              botDirectory: paths.botDir("c"), sessionId: nil)

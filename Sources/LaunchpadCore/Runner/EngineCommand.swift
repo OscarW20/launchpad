@@ -118,6 +118,7 @@ public enum EngineCommand {
 
     /// Tools a read-only Claude bot may use without asking.
     static let claudeReadOnlyTools = ["Read", "Grep", "Glob", "WebSearch", "WebFetch", "TodoWrite", "ToolSearch"]
+    static let claudeWebTools = ["WebSearch", "WebFetch"]
     static let claudeWriteTools = ["Edit", "MultiEdit", "Write", "NotebookEdit", "Bash"]
 
     /// Builds the command for a bot.
@@ -199,7 +200,9 @@ public enum EngineCommand {
             args += ["--permission-mode", "acceptEdits"]
             // With the live guard on, commands are allowed too: the guard lets work inside the bot's own
             // folders through and asks you about anything outside them or anything risky.
-            var allowed = appTools + readRules
+            // Web search and page fetches only read, and a run can't show Claude Code's own "Allow" prompt, so without
+            // pre-approval they were refused silently (no Launchpad card either, since the guard had no objection).
+            var allowed = claudeWebTools + appTools + readRules
             if options.guardHook != nil { allowed.insert("Bash", at: 0) }
             if !allowed.isEmpty { args += ["--allowedTools", allowed.joined(separator: ",")] }
         case .fullAccess:

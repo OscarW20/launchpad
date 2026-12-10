@@ -47,6 +47,9 @@ public struct CDPFilter {
     private var ready = false
     private var held: [[String: Any]] = []
     private var downloads: Set<String> = []
+    /// `Target.createTarget` requests sent and not answered yet, and the new-page events held until the answer says which tab is ours.
+    private var createsInFlight = 0
+    private var heldEvents: [[String: Any]] = []
 
     public init(owner: BrowserOwner, broker: BrowserBroker) {
         self.owner = owner
@@ -90,6 +93,7 @@ public struct CDPFilter {
             reply(Self.foreignTabMessage); return out
         }
         if let id { pending[id] = (method, targetId) }
+        if method == "Target.createTarget", id != nil { createsInFlight += 1 }
         out.toChrome.append(m)
         return out
     }
@@ -115,10 +119,21 @@ public struct CDPFilter {
             let request = pending.removeValue(forKey: id)
             var m = m
             if let sid = m["sessionId"] as? String, sessions[sid] == nil { return out }
+            if request?.method == "Target.createTarget" {
+                // Chrome announces the new tab before this reply. Claim it now, then let the held announcements through (in Chrome's
+                // order, before the reply) or drop the ones that turn out to be someone else's.
+                createsInFlight = max(0, createsInFlight - 1)
+                if let t = (m["result"] as? [String: Any])?["targetId"] as? String { broker.claim(t, for: owner) }
+                let queued = heldEvents; heldEvents = []
+                for e in queued {
+                    let o = fromChrome(e)
+                    out.toClient += o.toClient; out.toChrome += o.toChrome
+                }
+            }
             if var result = m["result"] as? [String: Any] {
                 switch request?.method {
                 case "Target.createTarget":
-                    if let t = result["targetId"] as? String { broker.claim(t, for: owner) }
+                    break
                 case "Target.attachToTarget":
                     if let s = result["sessionId"] as? String, let t = request?.targetId { sessions[s] = t }
                 case "Target.getTargets":
@@ -143,6 +158,7 @@ public struct CDPFilter {
         case "Target.targetCreated", "Target.targetInfoChanged":
             guard let info = params["targetInfo"] as? [String: Any], let t = info["targetId"] as? String else { return out }
             adoptPopup(info)
+            if holdsForCreate(info) { heldEvents.append(m); return out }
             guard broker.isOwned(t, by: owner) else { return out }
             broker.update(t, title: info["title"] as? String ?? "", url: info["url"] as? String ?? "")
             out.toClient.append(m)
@@ -161,6 +177,7 @@ public struct CDPFilter {
                 return out
             }
             adoptPopup(info)
+            if holdsForCreate(info) { heldEvents.append(m); return out }
             if broker.isOwned(t, by: owner) {
                 sessions[s] = t
                 out.toClient.append(m)
@@ -187,6 +204,12 @@ public struct CDPFilter {
             // Other browser-wide events aren't passed on: they could describe other bots' tabs.
         }
         return out
+    }
+
+    /// A new page nobody owns yet, while this bot has a `createTarget` waiting for its answer: it may be the bot's own tab.
+    private func holdsForCreate(_ info: [String: Any]) -> Bool {
+        guard createsInFlight > 0, info["type"] as? String == "page", let t = info["targetId"] as? String else { return false }
+        return broker.owner(ofTab: t) == nil
     }
 
     /// A page opened by a tab this bot owns (window.open, target=_blank) is this bot's too.

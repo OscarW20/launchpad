@@ -271,4 +271,63 @@ final class CDPFilterTests: XCTestCase {
         // A page's own work is untouched.
         XCTAssertEqual(f.fromClient(["id": 3, "method": "Network.getCookies", "sessionId": "SA", "params": ["urls": ["https://x"]]]).toChrome.count, 1)
     }
+
+    // MARK: A tab opened before its createTarget reply (Tester's Bug 1)
+
+    func testANewTabAnnouncedBeforeTheReplyIsHeldThenGivenToTheBotThatOpenedIt() {
+        let broker = BrowserBroker()
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        XCTAssertEqual(f.fromClient(["id": 10, "method": "Target.createTarget", "params": ["url": "about:blank"]]).toChrome.count, 1)
+        // Chrome announces the new tab first.
+        let early = f.fromChrome(attached("T_NEW", session: "SN"))
+        XCTAssertTrue(early.toClient.isEmpty && early.toChrome.isEmpty, "held, not dropped or detached")
+        let reply = f.fromChrome(["id": 10, "result": ["targetId": "T_NEW"]])
+        XCTAssertEqual(reply.toClient.count, 2, "the announcement, then the reply, in Chrome's order")
+        XCTAssertEqual(reply.toClient[0]["method"] as? String, "Target.attachedToTarget")
+        XCTAssertEqual(reply.toClient[1]["id"] as? Int, 10)
+        XCTAssertTrue(reply.toChrome.isEmpty); XCTAssertTrue(broker.isOwned("T_NEW", by: a))
+        // The new tab works.
+        XCTAssertEqual(f.fromClient(["id": 11, "method": "Page.enable", "sessionId": "SN"]).toChrome.count, 1)
+    }
+
+    func testTwoBotsOpeningTabsAtOnceEachGetOnlyTheirOwn() {
+        let broker = BrowserBroker()
+        var fa = connected(a, broker, tab: "T_A", session: "SA")
+        var fb = connected(b, broker, tab: "T_B", session: "SB")
+        _ = fa.fromClient(["id": 10, "method": "Target.createTarget", "params": ["url": "about:blank"]])
+        _ = fb.fromClient(["id": 20, "method": "Target.createTarget", "params": ["url": "about:blank"]])
+        // Both new tabs are announced to both connections, before either reply.
+        for f in [0, 1] {
+            for (t, s) in [("T_NEWA", "S1"), ("T_NEWB", "S2")] {
+                let o = f == 0 ? fa.fromChrome(attached(t, session: s)) : fb.fromChrome(attached(t, session: s))
+                XCTAssertTrue(o.toClient.isEmpty && o.toChrome.isEmpty)
+            }
+        }
+        let ra = fa.fromChrome(["id": 10, "result": ["targetId": "T_NEWA"]])
+        XCTAssertEqual(ra.toClient.compactMap { $0["method"] as? String }, ["Target.attachedToTarget"], "A keeps its own announcement only")
+        let attachedToA = (ra.toClient[0]["params"] as! [String: Any])["targetInfo"] as! [String: Any]
+        XCTAssertEqual(attachedToA["targetId"] as? String, "T_NEWA")
+        XCTAssertEqual(ra.toChrome.first?["method"] as? String, "Target.detachFromTarget", "and detaches the other bot's")
+        let rb = fb.fromChrome(["id": 20, "result": ["targetId": "T_NEWB"]])
+        let attachedToB = (rb.toClient[0]["params"] as! [String: Any])["targetInfo"] as! [String: Any]
+        XCTAssertEqual(attachedToB["targetId"] as? String, "T_NEWB")
+        XCTAssertTrue(broker.isOwned("T_NEWA", by: a)); XCTAssertTrue(broker.isOwned("T_NEWB", by: b))
+    }
+
+    func testANewTabNobodyAskedForIsStillDetachedAtOnce() {
+        let broker = BrowserBroker()
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        let o = f.fromChrome(attached("T_USER", session: "SU"))   // a tab you opened by hand, no createTarget in flight
+        XCTAssertTrue(o.toClient.isEmpty); XCTAssertEqual(o.toChrome.first?["method"] as? String, "Target.detachFromTarget")
+    }
+
+    func testAFailedCreateReleasesWhatWasHeld() {
+        let broker = BrowserBroker()
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        _ = f.fromClient(["id": 10, "method": "Target.createTarget", "params": ["url": "about:blank"]])
+        _ = f.fromChrome(attached("T_X", session: "SX"))
+        let r = f.fromChrome(["id": 10, "error": ["code": -32000, "message": "no"]])
+        XCTAssertEqual(r.toClient.count, 1, "just the error")
+        XCTAssertEqual(r.toChrome.first?["method"] as? String, "Target.detachFromTarget")
+    }
 }

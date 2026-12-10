@@ -5,7 +5,7 @@ import LaunchpadCore
 
 /// One tab in the built-in browser: a web view, plus what the tab strip shows about it.
 @MainActor
-final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate {
+final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     let id: String
     let webView: WKWebView
     private var observers: [NSKeyValueObservation] = []
@@ -27,6 +27,89 @@ final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate {
             webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { self?.onChange?() } },
         ]
     }
+
+    // MARK: Dialogs a page raises (alert, confirm, prompt). A bot answers with the `dialog` action; if nobody does in a minute the
+    // box is dismissed so the page isn't stuck for good.
+    struct Dialog { var kind: String; var message: String; var answer: (Bool, String?) -> Void }
+    private(set) var dialog: Dialog?
+
+    private func raise(_ kind: String, _ message: String, answer: @escaping (Bool, String?) -> Void) {
+        dialog?.answer(false, nil)
+        dialog = Dialog(kind: kind, message: message, answer: answer)
+        onChange?()
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            if let self, self.dialog?.message == message, self.dialog?.kind == kind { self.resolveDialog(accept: false, text: nil) }
+        }
+    }
+
+    /// Answers the open dialog. False if there isn't one.
+    @discardableResult func resolveDialog(accept: Bool, text: String?) -> Bool {
+        guard let d = dialog else { return false }
+        dialog = nil
+        d.answer(accept, text)
+        onChange?()
+        return true
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping () -> Void) {
+        raise("alert", message) { _, _ in completionHandler() }
+    }
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (Bool) -> Void) {
+        raise("confirm", message) { ok, _ in completionHandler(ok) }
+    }
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        raise("prompt", prompt) { ok, text in completionHandler(ok ? (text ?? defaultText ?? "") : nil) }
+    }
+    /// A file box you click yourself. Bots use the `upload` action, which sets the file directly.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.begin { completionHandler($0 == .OK ? panel.urls : nil) }
+    }
+
+    // MARK: Downloads (a link or button that sends a file). They go to `downloadDir`, the owning bot's workspace/downloads.
+    var downloadDir: URL?
+    private(set) var downloaded: [URL] = []
+    private(set) var downloadFailure: String?
+    private var pendingTarget: [ObjectIdentifier: URL] = [:]
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        let disposition = ((navigationResponse.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? "").lowercased()
+        decisionHandler(disposition.hasPrefix("attachment") || !navigationResponse.canShowMIMEType ? .download : .allow)
+    }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                  completionHandler: @escaping (URL?) -> Void) {
+        let dir = downloadDir ?? (FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let name = (suggestedFilename as NSString).lastPathComponent
+        var target = dir.appendingPathComponent(name.isEmpty ? "download" : name)
+        var n = 1
+        while FileManager.default.fileExists(atPath: target.path) {
+            target = dir.appendingPathComponent("\((name as NSString).deletingPathExtension) \(n)").appendingPathExtension((name as NSString).pathExtension)
+            n += 1
+        }
+        pendingTarget[ObjectIdentifier(download)] = target
+        completionHandler(target)
+    }
+    func downloadDidFinish(_ download: WKDownload) {
+        if let t = pendingTarget.removeValue(forKey: ObjectIdentifier(download)) { downloaded.append(t) }
+        onChange?()
+    }
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        pendingTarget[ObjectIdentifier(download)] = nil
+        downloadFailure = error.localizedDescription
+        onChange?()
+    }
+    func clearDownloadFailure() { downloadFailure = nil }
 
     var title: String { webView.title ?? "" }
     var url: String { webView.url?.absoluteString ?? "" }
@@ -75,11 +158,13 @@ final class WebPaneCenter {
     private var poller: Task<Void, Never>?
     private var inFlight: Set<String> = []
     private var configured = false
+    private(set) var paths: LaunchpadPaths?
     private let adapter = WebPaneHostAdapter()
 
     func configure(paths: LaunchpadPaths) {
         guard !configured else { return }
         configured = true
+        self.paths = paths
         broker = BrowserBroker(file: paths.launchpadData.appendingPathComponent("webpane-tabs.json"))
         dir = paths.approvalRequests.appendingPathComponent("webpane", isDirectory: true)
         let b = broker
@@ -158,6 +243,7 @@ final class WebPaneCenter {
 
     func run(_ script: String, in id: String, arguments: [String: Any] = [:]) async throws -> String {
         guard let t = tab(id) else { throw WebPaneError.gone }
+        if let d = t.dialog { throw WebPaneError.dialog("\(d.kind) box: \"\(d.message)\"") }
         // `.page`, the page's own world: the default isolated one can't see the page's elements the way the scripts expect.
         let value = try await t.webView.callAsyncJavaScript(script, arguments: arguments, in: nil, contentWorld: .page)
         return (value as? String) ?? ""
@@ -174,7 +260,13 @@ final class WebPaneCenter {
 
 enum WebPaneError: LocalizedError {
     case gone
-    var errorDescription: String? { "That tab is closed." }
+    case dialog(String)
+    var errorDescription: String? {
+        switch self {
+        case .gone: return "That tab is closed."
+        case .dialog(let d): return "The page is showing a \(d). Answer it with `dialog` (kind accept or dismiss) first."
+        }
+    }
 }
 
 /// The bridge between `WebPaneService` (which runs anywhere) and the main-actor center.
@@ -189,8 +281,11 @@ final class WebPaneHostAdapter: WebPaneHost, @unchecked Sendable {
         await t.webView.load(URLRequest(url: url))
         await t.settle()
     }
+    func perform(tab: String, action: String, opts: [String: String], owner: BrowserOwner) async throws -> WebPaneResponse {
+        try await WebPaneCenter.shared.perform(tab: tab, action: action, opts: opts, owner: owner)
+    }
     func readPage(tab: String) async throws -> String {
-        let text = try await WebPaneCenter.shared.run(WebPaneScripts.read, in: tab)
+        let text = try await WebPaneCenter.shared.run(WebPaneScripts.read, in: tab, arguments: ["selector": "", "maxRefs": 0])
         // This browser can't do passkeys (Apple only allows them in approved browsers), so say so rather than let a bot loop on a
         // sign-in that can't finish. A word match, so it can be wrong; the bot is told to ask, not to give up.
         let lower = text.lowercased()

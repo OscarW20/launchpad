@@ -2160,3 +2160,13 @@ Passkey sign-ins (Stripe) can't work in WKWebView: Apple only allows WebAuthn th
 - **Open in Chrome:** button in the pane's address bar opens the selected tab's https URL in the shared Chrome (`SharedBrowserHost.openForUser`, starts Chrome if needed, brings it forward). The tab belongs to no bot, so it's yours; the Chrome profile keeps the sign-in for bots.
 - **Bot hint:** a `webpane` read whose text mentions passkey, security key or WebAuthn gets a note telling the bot to ask the user to press Open in Chrome. A word match, so it can be wrong.
 - **Tests:** suite 853, 0 failures, 4 skips. Not tried in the running app.
+
+## Built-in browser: full control (Frontend, 2026-12-10)
+
+- **New `webpane` actions:** evaluate (JS in the page, result back), press (Enter, Tab, Escape, arrows, Backspace, letters, Control+…), scroll (up/down/top/bottom/amount, or to a ref), hover, select, upload (sets the file on the page's file box directly, no panel), back / forward / reload, wait (text or selector, up to 60 s), dialog (accept/dismiss a page's alert, confirm or prompt, with text for a prompt; unanswered boxes are dismissed after a minute and block other actions meanwhile with a clear message), download (by address using the tab's sign-in, or by clicking a link/button; saved in the bot's `workspace/downloads`). Screenshot already returned an image the bot sees.
+- **Cheaper reads:** `read` takes `selector` (read only that part) and `max_refs` (cap the controls listed). Without them it's unchanged.
+- **Still per bot:** every action goes through `WebPaneService`, so a bot reaches only its own tabs, and the lock and pinned-tab rules apply. The host learns the owner from the token.
+- **Limits kept on purpose:** `file:`, `data:` and `javascript:` addresses stay refused (a bot could read local files through them; `evaluate` covers scripting) along with the app's own debug port. Upload refuses folders, `.launchpad`, `.ssh`, `.aws`, `.gnupg`, `.env*`, `.pem` and `.key` files and anything over 25 MB.
+- **Checked in a real WKWebView** (`workspace/browser-spike/wk-actions-check.swift`): read with selector and max_refs, press (Enter submits, letters and Backspace edit, Tab moves focus), scroll, hover, wait check, upload (page sees the file), evaluate.
+- **Not checked live:** dialogs and click-started downloads (need real pages), the actions through a real bot turn.
+- **Tests:** 8 new in `WebPaneActionTests` (also caught `read` with options skipping the host); suite 861, 0 failures, 4 skips.

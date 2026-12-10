@@ -12,6 +12,15 @@ public protocol WebPaneHost: AnyObject, Sendable {
     func closeTab(_ tab: String) async
     func tabExists(_ tab: String) async -> Bool
     func info(tab: String) async -> (title: String, url: String)
+    /// The rest of what a bot can do (evaluate, press, scroll, hover, select, upload, back, forward, reload, wait, dialog,
+    /// download, and `read` with options). `opts` carries the request's extra fields. The default says it isn't supported.
+    func perform(tab: String, action: String, opts: [String: String], owner: BrowserOwner) async throws -> WebPaneResponse
+}
+
+public extension WebPaneHost {
+    func perform(tab: String, action: String, opts: [String: String], owner: BrowserOwner) async throws -> WebPaneResponse {
+        .init(ok: false, text: "This browser can't do \(action).")
+    }
 }
 
 /// One call from a bot's `webpane` tool, as written to the bridge folder.
@@ -27,9 +36,12 @@ public struct WebPaneRequest: Codable, Equatable, Sendable {
     public var submit: Bool?
     /// The tool process's own id (set by the tool). The app checks it sits inside the run the token was issued to.
     public var pid: Int32?
+    /// Extra fields for the newer actions (selector, script, key, direction, amount, path, kind, timeout, max_refs, accept, …), as text.
+    public var opts: [String: String]?
     public init(id: String = UUID().uuidString, token: String, action: String, tab: String? = nil, url: String? = nil,
-                ref: String? = nil, text: String? = nil, submit: Bool? = nil, pid: Int32? = nil) {
+                ref: String? = nil, text: String? = nil, submit: Bool? = nil, pid: Int32? = nil, opts: [String: String]? = nil) {
         self.pid = pid
+        self.opts = opts
         self.id = id; self.token = token; self.action = action; self.tab = tab; self.url = url; self.ref = ref; self.text = text; self.submit = submit
     }
 }
@@ -45,7 +57,28 @@ public struct WebPaneResponse: Codable, Equatable, Sendable {
 /// drives and closes only tabs it opened; another bot's tab is refused as if it didn't exist; a locked browser or a pinned tab is
 /// respected. `broker` should be its own `BrowserBroker` (the pane's tabs aren't Chrome tabs, so Chrome's liveness checks mustn't see them).
 public final class WebPaneService: @unchecked Sendable {
-    public static let actions = ["tabs", "open", "goto", "read", "click", "type", "screenshot", "close"]
+    public static let actions = ["tabs", "open", "goto", "read", "click", "type", "screenshot", "close",
+                                 "evaluate", "press", "scroll", "hover", "select", "upload", "back", "forward", "reload", "wait", "dialog", "download"]
+    /// The actions run by the host's `perform`.
+    static let extended: Set<String> = ["evaluate", "press", "scroll", "hover", "select", "upload", "back", "forward", "reload", "wait", "dialog", "download"]
+    public static let maxScriptCharacters = 20_000
+
+    /// A file a bot may hand to a page's upload box: an absolute path to a regular file that isn't Launchpad's own data or a
+    /// place secrets live. (A page can send it anywhere, so this is the same line the guard draws for reading.)
+    public static func checkUploadPath(_ raw: String, fileManager fm: FileManager = .default) -> String? {
+        let path = (raw as NSString).expandingTildeInPath
+        guard path.hasPrefix("/") else { return "Give the full path of the file, starting with /." }
+        let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: resolved, isDirectory: &isDir), !isDir.boolValue else { return "There's no file at that path." }
+        let parts = resolved.split(separator: "/").map(String.init)
+        let secretFolders: Set<String> = [".launchpad", ".ssh", ".aws", ".gnupg", ".kube", ".docker", "Keychains", ".config", ".netrc"]
+        if parts.contains(where: { secretFolders.contains($0) }) { return "That file is in a protected place, so it can't be uploaded." }
+        if let name = parts.last, name == ".env" || name.hasPrefix(".env.") || name.hasSuffix(".pem") || name.hasSuffix(".key") {
+            return "That looks like a secret file, so it can't be uploaded."
+        }
+        return nil
+    }
     public static let maxTabsPerOwner = 8
     public static let maxTypedCharacters = 4000
     public static let maxURLLength = 2048
@@ -91,6 +124,43 @@ public final class WebPaneService: @unchecked Sendable {
         return s
     }
 
+    private func extended(_ r: WebPaneRequest, tab: String, owner: BrowserOwner) async throws -> WebPaneResponse {
+        var opts = r.opts ?? [:]
+        if let ref = r.ref { opts["ref"] = ref }
+        if let text = r.text { opts["text"] = text }
+        if let submit = r.submit { opts["submit"] = submit ? "true" : "false" }
+        func need(_ k: String, _ hint: String) -> WebPaneResponse? { (opts[k] ?? "").isEmpty ? .init(ok: false, text: hint) : nil }
+        switch r.action {
+        case "evaluate":
+            if let e = need("script", "Give `script`: JavaScript to run in the page. Use `return` to send a value back.") { return e }
+            guard (opts["script"] ?? "").count <= Self.maxScriptCharacters else { return .init(ok: false, text: "Keep `script` under \(Self.maxScriptCharacters) characters.") }
+        case "press": if let e = need("key", "Give `key`, like Enter, Tab, Escape, ArrowDown or Control+a.") { return e }
+        case "hover":
+            guard Self.validRef(opts["ref"]) != nil else { return .init(ok: false, text: "Give a ref from `read`, like e12.") }
+        case "select":
+            guard Self.validRef(opts["ref"]) != nil else { return .init(ok: false, text: "Give a ref from `read`, like e12.") }
+            if let e = need("text", "Give `text`: the option to choose.") { return e }
+        case "upload":
+            guard Self.validRef(opts["ref"]) != nil else { return .init(ok: false, text: "Give the ref of the file input or its button, from `read`.") }
+            guard let path = opts["path"], !path.isEmpty else { return .init(ok: false, text: "Give `path`: the full path of the file.") }
+            if let problem = Self.checkUploadPath(path) { return .init(ok: false, text: problem) }
+        case "scroll":
+            if let ref = opts["ref"], !ref.isEmpty, Self.validRef(ref) == nil { return .init(ok: false, text: "That ref isn't valid. Use one from `read`, like e12.") }
+        case "wait":
+            if (opts["text"] ?? "").isEmpty && (opts["selector"] ?? "").isEmpty { return .init(ok: false, text: "Give `text` or `selector` to wait for.") }
+        case "dialog":
+            guard ["accept", "dismiss"].contains((opts["kind"] ?? "").lowercased()) else { return .init(ok: false, text: "Give `kind`: accept or dismiss (with `text` to answer a prompt).") }
+        case "download":
+            if let u = opts["url"], !u.isEmpty { if let problem = Self.checkURL(u).problem { return .init(ok: false, text: problem) } }
+            else if Self.validRef(opts["ref"]) == nil { return .init(ok: false, text: "Give `url` to download, or the `ref` of a link or button that starts the download.") }
+        default: break
+        }
+        let res = try await host.perform(tab: tab, action: r.action, opts: opts, owner: owner)
+        let i = await host.info(tab: tab)
+        broker.update(tab, title: i.title, url: i.url)
+        return res
+    }
+
     public func handle(_ r: WebPaneRequest) async -> WebPaneResponse {
         guard let owner = authorize(r) else { return .init(ok: false, text: "The browser isn't available to this run.") }
         if broker.isLocked { return .init(ok: false, text: broker.lockMessage) }
@@ -128,6 +198,8 @@ public final class WebPaneService: @unchecked Sendable {
                 guard let url else { return .init(ok: false, text: problem ?? "Bad address.") }
                 try await host.navigate(tab: tab, to: url)
                 return .init(ok: true, text: "Went to \(url.absoluteString). Use `read` to see the page.")
+            case _ where Self.extended.contains(r.action) || (r.action == "read" && !(r.opts ?? [:]).isEmpty):
+                return try await extended(r, tab: tab, owner: owner)
             case "read":
                 let text = try await host.readPage(tab: tab)
                 let i = await host.info(tab: tab)
@@ -218,7 +290,7 @@ public enum WebPaneTool {
         let s = "string"
         return [
             "name": name,
-            "description": "Use the browser built into Launchpad: your own tabs, which no other bot can see or touch. Actions: tabs (list yours), open (url → new tab), goto (tab, url), read (tab → the page as text; controls come with refs like [e3]), click (tab, ref), type (tab, ref, text; submit=true presses Enter), screenshot (tab), close (tab). Read again after the page changes, because refs go stale. Don't type passwords you were not given; if a sign-in needs the user, say so and leave the tab open.",
+            "description": "Use the browser built into Launchpad: your own tabs, which no other bot can see or touch. Actions: tabs (list yours), open (url → new tab), goto (tab, url), read (tab → the page as text; controls come with refs like [e3]; optional selector to read only part of the page, max_refs to cap the controls listed), click (tab, ref), type (tab, ref, text; submit=true presses Enter), select (tab, ref, text = the option), press (tab, key: Enter, Tab, Escape, ArrowDown, Control+a…), scroll (tab, direction up/down/top/bottom, amount in pixels, or ref to scroll to), hover (tab, ref), evaluate (tab, script: JavaScript, use return to get a value), wait (tab, text or selector, timeout in seconds), back / forward / reload (tab), dialog (tab, kind accept or dismiss, text to answer a prompt: for a page's alert, confirm or prompt box), upload (tab, ref of the file input, path), download (tab, url or ref → saved in your workspace/downloads), screenshot (tab), close (tab). Read again after the page changes, because refs go stale. Don't type passwords you were not given; if a sign-in needs the user, say so and leave the tab open.",
             "inputSchema": ["type": "object", "properties": [
                 "action": ["type": s, "enum": WebPaneService.actions],
                 "tab": ["type": s, "description": "The tab id from open or tabs"],
@@ -226,6 +298,15 @@ public enum WebPaneTool {
                 "ref": ["type": s, "description": "click/type: a ref from read, like e12"],
                 "text": ["type": s, "description": "type: the text"],
                 "submit": ["type": "boolean", "description": "type: press Enter afterwards"],
+                "selector": ["type": s, "description": "read: a CSS selector to read only that part of the page; wait: an element to wait for"],
+                "max_refs": ["type": "integer", "description": "read: list at most this many controls (saves tokens on big pages)"],
+                "script": ["type": s, "description": "evaluate: JavaScript (a function body; use return)"],
+                "key": ["type": s, "description": "press: a key, like Enter, Tab, Escape, ArrowDown, Control+a"],
+                "direction": ["type": s, "description": "scroll: up, down, top or bottom"],
+                "amount": ["type": "integer", "description": "scroll: pixels (default one screen)"],
+                "path": ["type": s, "description": "upload: the full path of the file"],
+                "kind": ["type": s, "description": "dialog: accept or dismiss"],
+                "timeout": ["type": "integer", "description": "wait/download: seconds to wait (default 10, at most 60)"],
             ] as [String: Any], "required": ["action"]] as [String: Any],
         ]
     }
@@ -234,8 +315,14 @@ public enum WebPaneTool {
     public static func call(_ args: [String: Any], dir: URL, token: String, timeout: TimeInterval = 90,
                             sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) -> (content: [[String: Any]], isError: Bool) {
         func str(_ k: String) -> String? { (args[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        var opts: [String: String] = [:]
+        for k in ["selector", "script", "key", "direction", "path", "kind"] { if let v = str(k) { opts[k] = v } }
+        for k in ["max_refs", "amount", "timeout"] {
+            if let n = args[k] as? Int { opts[k] = String(n) } else if let d = args[k] as? Double { opts[k] = String(Int(d)) } else if let v = str(k) { opts[k] = v }
+        }
         let req = WebPaneRequest(token: token, action: (args["action"] as? String ?? "").lowercased(), tab: str("tab"), url: str("url"),
-                                 ref: str("ref"), text: args["text"] as? String, submit: args["submit"] as? Bool, pid: ProcessInfo.processInfo.processIdentifier)
+                                 ref: str("ref"), text: args["text"] as? String, submit: args["submit"] as? Bool,
+                                 pid: ProcessInfo.processInfo.processIdentifier, opts: opts.isEmpty ? nil : opts)
         let res = WebPaneIPC.submit(req, in: dir, timeout: timeout, sleep: sleep)
         var content: [[String: Any]] = [["type": "text", "text": res.text]]
         if let png = res.png { content.append(["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"]) }

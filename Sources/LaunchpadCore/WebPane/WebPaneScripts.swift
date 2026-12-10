@@ -11,7 +11,10 @@ public enum WebPaneScripts {
     public static let read = #"""
     const MAX = 24000, SKIP = new Set(['SCRIPT','STYLE','NOSCRIPT','TEMPLATE','SVG','HEAD','META','LINK']);
     const ACT = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=switch],[role=combobox],[contenteditable=""],[contenteditable="true"]';
-    const refs = new Map(); let n = 0, size = 0, truncated = false; const out = [];
+    const refs = new Map(); let n = 0, size = 0, truncated = false, refsCut = false; const out = [];
+    // `selector` (read only that part) and `maxRefs` (list at most that many controls; 0 = no limit) are passed in by the app.
+    const root = selector ? document.querySelector(selector) : (document.body || document.documentElement);
+    if (!root) return 'ERR selector: nothing on the page matches "' + selector + '".';
     const squash = s => (s || '').replace(/\s+/g, ' ').trim();
     const visible = el => {
       const st = getComputedStyle(el);
@@ -38,6 +41,7 @@ public enum WebPaneScripts {
       if (!visible(node)) return;
       const block = !/^inline/.test(getComputedStyle(node).display);
       if (node.matches(ACT)) {
+        if (maxRefs > 0 && n >= maxRefs) { refsCut = true; return; }
         flush();
         const id = 'e' + (++n); refs.set(id, node);
         let line = '[' + id + '] ' + kind(node) + ' "' + label(node) + '"';
@@ -52,10 +56,10 @@ public enum WebPaneScripts {
       for (const c of node.childNodes) walk(c, depth + 1);
       if (block) flush();
     }
-    walk(document.body || document.documentElement, 0);
+    walk(root, 0);
     flush();
     window.__lpRefs = refs;
-    return 'Title: ' + squash(document.title) + '\nURL: ' + location.href + '\n\n' + out.join('\n') + (truncated ? '\n… (page cut here)' : '');
+    return 'Title: ' + squash(document.title) + '\nURL: ' + location.href + '\n\n' + out.join('\n') + (truncated ? '\n… (page cut here)' : '') + (refsCut ? '\n… (more controls not listed: raise max_refs, or use selector to read one part)' : '');
     """#
 
     /// Clicks the element with `ref` (arguments: `ref`). Returns what it clicked, or why it couldn't.

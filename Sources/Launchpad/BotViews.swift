@@ -140,7 +140,7 @@ struct BotFormSections: View {
             } header: {
                 Text("What it can do")
             } footer: {
-                Text(bot.permission.explanation)
+                Text(bot.permission.explanation + "\n\n" + ProtectedAreas.summary)
             }
         }
     }

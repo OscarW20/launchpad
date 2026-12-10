@@ -2056,3 +2056,8 @@ From Anthropic's "Unhobbling agent harnesses" (8 Dec 2026).
 - **Security note:** any local process can drive that browser through the debug port, the same exposure as the old local HTTP server.
 - **Tests:** `SharedBrowserAttachTests` replaces `BrowserHoldTests` and the old `SharedBrowserTests`; suite 798, 0 failures, 3 skips. Backend's manual check: three bot sessions in a row, each saw the previous page, Chrome stayed up. Not tried in the running app.
 - **How it got applied:** the checkout's `Sources` and `Tests` are write-protected for every bot since the security fix `c6176b3`, so writes there fail with "Operation not permitted" whatever a bot's permission setting says. Bots work in their own `git worktree` under `bots/<id>/workspace/` and push from there.
+
+## 2026-12-10: Permissions screen says what stays protected
+- The bot Permissions screen said Full access can "edit any file", which wasn't true: Launchpad's code checkout (`Sources`, `Tests`, `scripts`, `.github`, `iOS`, `Package.swift`, `.git/hooks`) and its data and settings files are off limits to every bot (`c6176b3`).
+- `ProtectedAreas` (Core) holds the list, the one-line reason and the worktree route; shown under the permission picker. Full access text now says "except the protected areas".
+- Tests: `ProtectedAreasTests` (also checks the list against the real sandbox profile). 801 tests, 0 failures, 3 skips. Not looked at on screen.

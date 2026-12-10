@@ -62,8 +62,24 @@ public enum PermissionLevel: String, Codable, CaseIterable, Identifiable, Sendab
         switch self {
         case .readOnly: return "Can look at files and search the web, but can't change anything."
         case .editWorkspace: return "Can create and edit files and run commands in its own folder. Asks you before anything outside it or anything risky."
-        case .fullAccess: return "Can run any command and edit any file. Only for bots you trust."
+        case .fullAccess: return "Can run any command and edit any file, except the protected areas listed below. Only for bots you trust."
         }
+    }
+}
+
+/// What stays off limits to every bot whatever its permission says, shown under the permission setting so the screen tells the truth.
+public enum ProtectedAreas {
+    /// The folders and files, in plain words.
+    public static let items = [
+        "Launchpad's own code checkout: Sources, Tests, scripts, .github, iOS, Package.swift and .git/hooks",
+        "Launchpad's data and settings: bot and group settings, approvals, connectors, routines and chat history",
+    ]
+    public static let why = "Bots can't change their own permissions or the code the Update button builds, so nothing a bot reads can widen its own access."
+    public static let howToEdit = "To change Launchpad's code, a bot works in a git worktree under its own folder and pushes from there."
+
+    public static var summary: String {
+        "Even with Full access, these stay protected for every bot:\n" + items.map { "• " + $0 }.joined(separator: "\n")
+            + "\n" + why + " " + howToEdit
     }
 }
 

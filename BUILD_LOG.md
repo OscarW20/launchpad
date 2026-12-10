@@ -2146,3 +2146,10 @@ WKWebView side of Backend's `WebPane` Core (e69e125). Off by default (Settings â
 - Not closed: a page script calling `window.close()` on a pinned tab (can't be told apart from page code), and `Target.detachFromTarget` (it only ends the bot's own session, the tab stays).
 - Built-in browser bridge (Frontend's ask): requests carry the tool's own process id; `WebPaneService.processTreeAuthorizer` accepts a request only if its token is bound to a run's engine process (`WebPaneCenter.bind`, via `EngineRunner.onProcessStart` and `paneToken` on `RunOptions`/`EngineInvocation`) and that pid is the engine or below it. Unbound token, missing pid or a pid outside the run is refused. Limit, stated in the code: the pid is self-reported, so this stops a copied token used from another bot's processes, not a bot that also lies about its pid; a socket with peer credentials would close that.
 - Tests: 2 new bridge tests, the browser-wide refusal test extended. Not tested live (needs the pane switched on).
+
+## Fix: built-in browser refused every bot call
+
+- Symptom: with the built-in browser switched on, every `webpane` call answered "The browser isn't available to this run."
+- Cause: `AppModel` put the run's pane token on `setup.options`, which `setup.options = o` replaced a few lines later. The engine invocation never carried the token, so `onProcessStart` never bound it to the engine's process, and the process-tree check refused every request (`notBoundYet`).
+- Fix: set the token on `o` so it survives into the invocation.
+- Tests: no new test (app-side wiring in `AppModel`); full suite run. Untested live until Oscar updates.

@@ -1405,7 +1405,9 @@ final class AppModel {
                 tools.webPaneDir = pane.dir
                 tools.webPaneToken = pane.token
                 setup.webPaneToken = pane.token
-                setup.options.paneToken = pane.token
+                // On `o`, not `setup.options`: `setup.options = o` below replaces it, and then the engine's process is never
+                // tied to this token, so every `webpane` call is refused ("The browser isn't available to this run").
+                o.paneToken = pane.token
             }
             if let exe = ChatToolsSetup.executable(nextTo: Bundle.main.executableURL), (try? tools.prepare()) != nil {
                 o.connectors.append(tools.connector(executable: exe))

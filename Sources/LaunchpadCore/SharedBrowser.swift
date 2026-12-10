@@ -6,7 +6,11 @@ import Foundation
 /// *attaches* to it (`--cdp-endpoint`). An attached browser is never closed by a Playwright session, so a reply ending, a steer,
 /// a compaction or another bot starting/finishing can't close it. It closes only on Close, quitting Chrome, or quitting Launchpad.
 public enum SharedBrowser {
-    public static let defaultPort = 9333
+    /// Chrome's debugging port. Deliberately one of the ports Chrome itself refuses to load pages from (its "unsafe ports": the IRC
+    /// range 6665-6669), so a bot can't make a tab read `http://127.0.0.1:6666/json/list` to list or close every bot's tabs; the
+    /// navigation fails with `net::ERR_UNSAFE_PORT`. Bots' sandboxes also refuse connections to it (`BotSandbox`), so the only way in
+    /// is the app's proxy. Checked against real Chrome: the same page loaded on 9333 and was refused on 6666.
+    public static let defaultPort = 6666
 
     public static func isBrowser(_ c: Connector) -> Bool {
         c.kind == .stdio && c.args.contains { $0.hasPrefix("@playwright/mcp") }

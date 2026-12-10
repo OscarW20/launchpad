@@ -365,7 +365,9 @@ final class SandboxTests: XCTestCase {
         XCTAssertTrue(p.contains(#"(regex #"/managed-settings\.json$")"#))
         XCTAssertTrue(p.contains(#"(allow file-write* (subpath "/nonexistent-lp/Launchpad/.launchpad/requests") (subpath "/nonexistent-lp/Launchpad/.launchpad/scratch"))"#),
                       "the hook can still leave its approval cards")
-        XCTAssertFalse(p.contains("network-outbound"))
+        // Only Chrome's debug port is refused to every bot; locked-down bots get the rest (see testLockedDownBotsProfile).
+        XCTAssertEqual(p.components(separatedBy: "network-outbound").count - 1, 1)
+        XCTAssertTrue(p.contains(#"(deny network-outbound (remote ip "localhost:\#(SharedBrowser.defaultPort)"))"#))
         XCTAssertFalse(p.contains("lsopen"))
         // Later rules win, so the exception comes after the deny.
         XCTAssertLessThan(p.range(of: "(deny file-write*")!.lowerBound, p.range(of: "(allow file-write*")!.lowerBound)

@@ -10,7 +10,7 @@ import Foundation
 ///   its session; attaching to, closing, activating or reading one by id is refused as if it didn't exist.
 /// - Anything under a session the bot never attached is refused or dropped.
 /// - A tab the bot opens, or a popup an owned tab opens, becomes the bot's.
-/// - The bot can't close Chrome or its contexts (`Browser.close`, `Target.disposeBrowserContext`).
+/// - The bot can't close Chrome or its contexts, change browser-wide permissions, or read every cookie in the profile at once.
 /// - Browser-wide events (downloads) only reach the bot that caused them.
 /// - While you've locked the browser, every command is refused with a plain message.
 /// - A new owner starts with a blank tab of its own (Playwright waits for a first page before it will work).
@@ -28,7 +28,14 @@ public struct CDPFilter {
     static let tabCommands: Set<String> = ["Target.attachToTarget", "Target.closeTarget", "Target.activateTarget", "Target.getTargetInfo",
                                            "Target.exposeDevToolsProtocol", "Target.sendMessageToTarget", "Target.autoAttachRelated"]
     /// Commands a bot never gets, because they'd take Chrome or other bots' contexts down.
-    static let refused: Set<String> = ["Browser.close", "Browser.crash", "Browser.crashGpuProcess", "Target.disposeBrowserContext"]
+    static let refused: Set<String> = [
+        "Browser.close", "Browser.crash", "Browser.crashGpuProcess", "Target.disposeBrowserContext", "Target.createBrowserContext",
+        // They change the whole browser for every bot, or describe the machine.
+        "Browser.grantPermissions", "Browser.resetPermissions", "Browser.setPermission", "SystemInfo.getInfo", "SystemInfo.getProcessInfo",
+        "SystemInfo.getFeatureState",
+        // Every sign-in cookie in the shared profile at once. A page's own cookies (`Network.getCookies` on its session) still work.
+        "Network.getAllCookies", "Storage.getCookies", "Storage.setCookies", "Storage.clearCookies",
+    ]
 
     public let owner: BrowserOwner
     private let broker: BrowserBroker
@@ -78,7 +85,8 @@ public struct CDPFilter {
         if Self.tabCommands.contains(method), let targetId, !broker.isOwned(targetId, by: owner) {
             reply(Self.foreignTabMessage); return out
         }
-        if method == "Target.detachFromTarget", let s = params["sessionId"] as? String, sessions[s] == nil {
+        // Any command that names a session (detach, sendMessageToTarget, …) must name one of the bot's own.
+        if let s = params["sessionId"] as? String, sessions[s] == nil {
             reply(Self.foreignTabMessage); return out
         }
         if let id { pending[id] = (method, targetId) }

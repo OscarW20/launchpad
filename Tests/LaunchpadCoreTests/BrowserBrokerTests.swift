@@ -211,4 +211,25 @@ final class CDPFilterTests: XCTestCase {
         _ = f.fromChrome(["method": "Target.targetDestroyed", "params": ["targetId": "T_A"]])
         XCTAssertTrue(broker.tabs(of: a).isEmpty)
     }
+
+    func testSessionOnlyCommandsMustNameTheBotsOwnSession() {
+        let broker = BrowserBroker(); broker.claim("T_B", for: b)
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        let foreign = f.fromClient(["id": 2, "method": "Target.sendMessageToTarget", "params": ["sessionId": "SB", "message": "{}"]])
+        XCTAssertTrue(foreign.toChrome.isEmpty); XCTAssertNotNil(foreign.toClient.first?["error"])
+        let own = f.fromClient(["id": 3, "method": "Target.sendMessageToTarget", "params": ["sessionId": "SA", "message": "{}"]])
+        XCTAssertEqual(own.toChrome.count, 1)
+    }
+
+    func testBrowserWideCommandsAreRefused() {
+        let broker = BrowserBroker()
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        for method in ["Browser.grantPermissions", "Browser.resetPermissions", "Target.createBrowserContext", "SystemInfo.getProcessInfo",
+                       "Network.getAllCookies", "Storage.getCookies"] {
+            let o = f.fromClient(["id": 2, "method": method])
+            XCTAssertTrue(o.toChrome.isEmpty, method); XCTAssertNotNil(o.toClient.first?["error"], method)
+        }
+        // A page's own work is untouched.
+        XCTAssertEqual(f.fromClient(["id": 3, "method": "Network.getCookies", "sessionId": "SA", "params": ["urls": ["https://x"]]]).toChrome.count, 1)
+    }
 }

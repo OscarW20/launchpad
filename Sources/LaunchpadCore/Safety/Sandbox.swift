@@ -85,6 +85,9 @@ public struct BotSandbox: Equatable, Sendable {
         let q = Self.quote
         let data = Self.real((launchpadRoot as NSString).appendingPathComponent(".launchpad"))
         var lines = ["(version 1)", "(allow default)"]
+        // Chrome's debugging port is the app's, not the bots': it lists and closes every tab. Bots reach the browser through the app's
+        // proxy (its own port), which only shows a bot its own tabs. A tab can't load it either (Chrome refuses that port).
+        lines.append("(deny network-outbound (remote ip \"localhost:\(SharedBrowser.defaultPort)\"))")
 
         // Never writable: the app, Launchpad's data and every Claude Code settings file.
         var denied = [data] + extraProtected.map(Self.real)

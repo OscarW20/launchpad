@@ -2112,3 +2112,8 @@ App side of Backend's tab broker (9bb2fab).
 - Fix: the filter remembers browser sessions and applies the same rules to commands, answers and events on them as to the bot's main connection: foreign tabs refused, `Target.getTargets` filtered, other bots' tabs announced on it detached, `Browser.close`/contexts/cookie dumps refused. Answers and refusals keep the session id. The new tab session it creates is the bot's own.
 - Refusals now say what was asked: "Not found: that tab belongs to another bot. (Target.attachToTarget <id>)". No owner name.
 - Tests: 2 new in `CDPFilterTests`. Not tested live.
+
+## 2026-12-10: `newCDPSession` really fixed (found with a real end-to-end harness)
+- `d1682e2` wasn't enough: Tester saw "Target page, context or browser has been closed". Scripted-message tests had the wrong order. A harness with real Chrome, real Playwright and the real Swift `CDPFilter` (`workspace/browser-broker/e2e/` in the dev-team group) reproduced it and showed why: Chrome announces the new browser session (`Target.attachedToTarget`, type `browser`) before answering `attachToBrowserTarget`. The filter saw an unowned target and detached the session.
+- Fix: a browser-type announcement is accepted only while the bot's own `attachToBrowserTarget` is pending; any other is detached as before.
+- Result in the harness: both bots see only their own tabs, both open tabs at once, `newCDPSession` + `Runtime.evaluate` on own tab returns 2, a fake tab id is refused with "(Target.attachToTarget DEADBEEF)". Tests: browser-session tests now use the real order and cover an unrequested announcement.

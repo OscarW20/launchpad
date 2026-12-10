@@ -222,6 +222,13 @@ public struct CDPFilter {
                 out.toClient.append(m)
                 return out
             }
+            // The session the bot just asked for on the browser itself (Chrome announces it before answering). Only while that request
+            // is pending: nothing else is ever given a browser session.
+            if info["type"] as? String == "browser", pending.values.contains(where: { $0.method == "Target.attachToBrowserTarget" }) {
+                browserSessions.insert(s)
+                out.toClient.append(m)
+                return out
+            }
             adoptPopup(info)
             if holdsForCreate(info) { heldEvents.append(m); return out }
             if broker.isOwned(t, by: owner) {

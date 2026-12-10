@@ -373,6 +373,9 @@ final class CDPFilterTests: XCTestCase {
         var f = connected(a, broker, tab: "T_A", session: "SA")
         // Playwright: Target.attachToBrowserTarget, then Target.attachToTarget on that session.
         XCTAssertEqual(f.fromClient(["id": 20, "method": "Target.attachToBrowserTarget"]).toChrome.count, 1)
+        // Chrome announces the browser session BEFORE it answers (seen in the real trace): it must not be detached as "not yours".
+        let announce = f.fromChrome(["method": "Target.attachedToTarget", "params": ["sessionId": "BS", "targetInfo": info("BROWSER", type: "browser")]])
+        XCTAssertEqual(announce.toClient.count, 1); XCTAssertTrue(announce.toChrome.isEmpty, "no detach")
         XCTAssertEqual(f.fromChrome(["id": 20, "result": ["sessionId": "BS"]]).toClient.count, 1)
         let attach = f.fromClient(["id": 21, "method": "Target.attachToTarget", "sessionId": "BS", "params": ["targetId": "T_A", "flatten": true]])
         XCTAssertEqual(attach.toChrome.count, 1, "its own tab, on the browser session")
@@ -387,6 +390,9 @@ final class CDPFilterTests: XCTestCase {
         let broker = BrowserBroker(); broker.claim("T_B", for: b)
         var f = connected(a, broker, tab: "T_A", session: "SA")
         _ = f.fromClient(["id": 20, "method": "Target.attachToBrowserTarget"]); _ = f.fromChrome(["id": 20, "result": ["sessionId": "BS"]])
+        // An unrequested browser-type announcement is not accepted.
+        let stray = f.fromChrome(["method": "Target.attachedToTarget", "params": ["sessionId": "BX", "targetInfo": info("BROWSER", type: "browser")]])
+        XCTAssertTrue(stray.toClient.isEmpty); XCTAssertEqual(stray.toChrome.first?["method"] as? String, "Target.detachFromTarget")
         let foreign = f.fromClient(["id": 21, "method": "Target.attachToTarget", "sessionId": "BS", "params": ["targetId": "T_B"]])
         XCTAssertTrue(foreign.toChrome.isEmpty)
         let msg = ((foreign.toClient.first?["error"]) as? [String: Any])?["message"] as? String ?? ""

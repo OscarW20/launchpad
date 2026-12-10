@@ -97,6 +97,9 @@ struct RunSetup {
     var askBase: URL?
     /// The site gateway token for a locked-down bot.
     var gatewayToken: String?
+    /// Who this reply is for in the shared browser (it sees only its own tabs), and its secret address token.
+    var browserOwner: BrowserOwner?
+    var browserToken: String?
     /// Why the bot mustn't run (shown instead of a reply).
     var refusal: String?
     /// The launchpad-chat server for this reply (nil when it isn't bundled, or for local models).
@@ -1336,8 +1339,16 @@ final class AppModel {
         o.connectors = MCPConfig.effective(for: bot, groups: groups, all: connectors)
         o.environment = MCPConfig.environment(o.connectors, secrets: secrets, engine: bot.engine)
         // The Browser app goes through Launchpad's long-lived browser, so it stays open after the reply.
+        var browserOwner: BrowserOwner?
+        var browserToken: String?
         if let browser = o.connectors.first(where: SharedBrowser.isBrowser) {
-            o.sharedBrowserURL = SharedBrowserHost.shared.readyURL(for: browser, locator: runner.locator, paths: paths)
+            let owner = BrowserOwner(botId: bot.id, scope: chat.kind == .group ? (chat.groupId ?? "") : "")
+            browserOwner = owner
+            if SharedBrowserHost.shared.readyURL(for: browser, locator: runner.locator, paths: paths) != nil,
+               let issued = SharedBrowserHost.shared.issue(owner: owner) {
+                o.sharedBrowserURL = issued.endpoint
+                browserToken = issued.token
+            }
         }
         if chat.kind == .group, let gid = chat.groupId {
             try? FileManager.default.createDirectory(at: groupStore.workspace(gid), withIntermediateDirectories: true)
@@ -1432,6 +1443,8 @@ final class AppModel {
         }
         o.systemAppend = system
         setup.options = o
+        setup.browserOwner = browserOwner
+        setup.browserToken = browserToken
         return setup
     }
 
@@ -1441,9 +1454,11 @@ final class AppModel {
     func attachSharedBrowser(_ setup: inout RunSetup, bot: Bot) async {
         guard setup.options.sharedBrowserURL == nil,
               let browser = setup.options.connectors.first(where: SharedBrowser.isBrowser) else { return }
-        if let url = await SharedBrowserHost.shared.waitUntilReady(for: browser, locator: runner.locator, paths: paths,
-                                                                   seconds: SharedBrowser.runWaitSeconds) {
-            setup.options.sharedBrowserURL = url
+        if await SharedBrowserHost.shared.waitUntilReady(for: browser, locator: runner.locator, paths: paths,
+                                                         seconds: SharedBrowser.runWaitSeconds) != nil,
+           let owner = setup.browserOwner, let issued = SharedBrowserHost.shared.issue(owner: owner) {
+            setup.options.sharedBrowserURL = issued.endpoint
+            setup.browserToken = issued.token
         } else {
             Self.browserLog.notice("\(SharedBrowser.fallbackNote(bot: bot.name, waitedSeconds: SharedBrowser.runWaitSeconds), privacy: .public)")
         }
@@ -1695,6 +1710,7 @@ final class AppModel {
         }
         if let reader { pollChatActions(reader, chatId: chatId, runId: runId, botId: botId, messageId: messageId) }
         if let token = setup.gatewayToken { SiteGateway.shared.revoke(token) }
+        if let token = setup.browserToken { SharedBrowserHost.shared.revoke(token: token) }
 
         let run = live[chatId]?.first { $0.id == runId } ?? start
         if !isSide {

@@ -2068,3 +2068,12 @@ From Anthropic's "Unhobbling agent harnesses" (8 Dec 2026).
 - `CDPFilter`: one per bot connection, pure message rewriting for the app's proxy. Hides other bots' tabs and detaches them, refuses attach/close/activate/read of a foreign tab and unknown sessions, adopts popups of an owned tab, keeps frames and workers of owned tabs, refuses `Browser.close`, only passes downloads to the bot that started them, gives a new owner a blank first tab (Playwright waits for one), and refuses everything with a plain message while locked.
 - Not built here (app side, Frontend): the proxy listener, per-run endpoints, the Browsers panel and lock button. Still to do for isolation to be real: a sandbox rule so bots can't reach Chrome's own debug port.
 - Tests: 18 new (`BrowserBrokerTests`, `CDPFilterTests`), including two bots through one broker.
+
+## Browser proxy, Browsers panel and sign-in lock (Frontend, 2026-12-10)
+
+App side of Backend's tab broker (9bb2fab).
+- **`BrowserProxy.swift`:** a local WebSocket server on 127.0.0.1 (random port). A bot connects to `ws://127.0.0.1:<port>/<token>`; the token is issued per run by `BrowserBroker`, so the owner can't be claimed by choosing a path. Unknown token or any request with an `Origin` header gets 403. Each connection has its own `CDPFilter` and one WebSocket to Chrome's browser endpoint; closing either side closes the other.
+- **Runs:** `prepareRun`/`attachSharedBrowser` ask `SharedBrowserHost.issue(owner:)` for the run's address (owner = bot + group id, or just the bot in a 1:1 chat); the token is revoked when the run ends. The tab ledger is saved to `.launchpad/browser-tabs.json` (protected data folder).
+- **Browsers panel** (click "Browser open" in the chat header): every tab with owner, group, title and age; per tab Bring to front, Release (hide from bots, leave open) and Close; a "Lock while I sign in" switch (the indicator turns into "Browser locked"). Tabs closed by hand in Chrome drop off within 3 s and on Chrome reconnect. Says plainly that tabs are separate but sign-ins are shared.
+- **Not done:** the sandbox deny for Chrome's own debug port (port 9333), so a bot with a shell can still bypass the proxy until Backend adds it.
+- **Tests:** suite 819, 0 failures, 3 skips. The proxy and panel have no automated tests (macOS-only code) and were not run against a real Chrome or bot.

@@ -17,6 +17,74 @@ final class SharedBrowserHost {
     private var quitObserver: NSObjectProtocol?
     private let port = SharedBrowser.defaultPort
 
+    /// Who owns which tab (saved in Launchpad's data folder, which bots can't write), and the proxy bots connect through.
+    private(set) var broker = BrowserBroker()
+    private var proxy: BrowserProxy?
+    private var configured = false
+
+    /// Opens the tab ledger in Launchpad's data folder. Safe to call again.
+    func configure(paths: LaunchpadPaths) {
+        guard !configured else { return }
+        configured = true
+        broker = BrowserBroker(file: paths.launchpadData.appendingPathComponent("browser-tabs.json"))
+    }
+
+    /// A fresh secret address for one run of `owner`, through the proxy (so it sees only its own tabs). Nil if the browser or
+    /// the proxy isn't up.
+    func issue(owner: BrowserOwner) -> (endpoint: String, token: String)? {
+        guard ready else { return nil }
+        if proxy == nil {
+            let host = self
+            let p = BrowserProxy(broker: broker) { await host.chromeBrowserURL() }
+            guard p.start() != nil else { return nil }
+            proxy = p
+        }
+        let token = broker.issueToken(for: owner)
+        guard let url = proxy?.endpoint(token: token) else { broker.revoke(token: token); return nil }
+        return (url, token)
+    }
+
+    func revoke(token: String) { broker.revoke(token: token) }
+
+    /// Chrome's browser-level debugger address (what the proxy forwards to).
+    func chromeBrowserURL() async -> URL? {
+        guard let url = URL(string: SharedBrowser.endpoint(port: port) + "/json/version") else { return nil }
+        var req = URLRequest(url: url); req.timeoutInterval = 3
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let ws = obj["webSocketDebuggerUrl"] as? String else { return nil }
+        return URL(string: ws)
+    }
+
+    /// The tabs the bots have open, after dropping any you closed in Chrome yourself.
+    func openTabs() async -> [BrowserTab] {
+        if let live = await liveTargets() { _ = broker.reconcile(liveTargets: live) }
+        return broker.tabs()
+    }
+
+    private func liveTargets() async -> Set<String>? {
+        guard let url = URL(string: SharedBrowser.endpoint(port: port) + "/json/list") else { return nil }
+        var req = URLRequest(url: url); req.timeoutInterval = 3
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
+        return Set(list.filter { $0["type"] as? String == "page" }.compactMap { $0["id"] as? String })
+    }
+
+    /// Closes one tab in Chrome and forgets it.
+    func closeTab(_ targetId: String) async {
+        if let url = URL(string: SharedBrowser.endpoint(port: port) + "/json/close/" + targetId) { _ = try? await URLSession.shared.data(from: url) }
+        broker.forget(targetId)
+        changes += 1
+    }
+
+    /// Hides a tab from every bot; the tab stays open for you.
+    func release(_ targetId: String) { broker.forget(targetId); changes += 1 }
+
+    func bringToFront(_ targetId: String) async {
+        if let url = URL(string: SharedBrowser.endpoint(port: port) + "/json/activate/" + targetId) { _ = try? await URLSession.shared.data(from: url) }
+        await MainActor.run { _ = NSRunningApplication.runningApplications(withBundleIdentifier: "com.google.Chrome").first?.activate() }
+    }
+
     /// When the browser became available, nil when it isn't open. For the "Browser open" indicator.
     private(set) var heldSince: Date?
     /// Bumped when the browser opens or closes, so a view can refresh.
@@ -26,6 +94,7 @@ final class SharedBrowserHost {
     /// The browser's address once it's answering; nil while it starts (that run uses a browser of its own and logs a note).
     /// `forRun: false` (warm-up at launch) does nothing: no window appears until a bot needs one.
     func readyURL(for connector: Connector, locator: CLILocator, paths: LaunchpadPaths, forRun: Bool = true) -> String? {
+        configure(paths: paths)
         guard forRun else { return nil }
         if ready, Self.answers(port: port) { return SharedBrowser.endpoint(port: port) }
         ready = false
@@ -56,6 +125,8 @@ final class SharedBrowserHost {
 
     /// Launchpad is quitting.
     func stop() {
+        proxy?.stop()
+        proxy = nil
         if let p = process, p.isRunning { p.terminate() }
         process = nil
         ready = false
@@ -108,6 +179,8 @@ final class SharedBrowserHost {
     private func adopt() {
         ready = true
         if heldSince == nil { heldSince = Date(); changes += 1 }
+        // Chrome (re)connected: tabs that were closed while the app wasn't watching stop being listed.
+        Task { @MainActor in _ = await self.openTabs() }
     }
 
     /// Does Chrome's debugging port answer (`/json/version` with a debugger address)?

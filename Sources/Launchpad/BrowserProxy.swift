@@ -2,6 +2,7 @@
 import Foundation
 import Network
 import CryptoKit
+import os
 import LaunchpadCore
 
 /// The proxy between each bot's Playwright and Chrome. A bot connects to `ws://127.0.0.1:<port>/<token>`; the token (issued per run
@@ -82,6 +83,8 @@ private final class ProxyConnection: @unchecked Sendable {
     private var upstream: URLSessionWebSocketTask?
     private var closed = false
     private var fragments = Data()
+    private var bindRetries = 0
+    private static let log = Logger(subsystem: "Launchpad", category: "browser")
 
     init(conn: NWConnection, broker: BrowserBroker, chromeEndpoint: @escaping @Sendable () async -> URL?, queue: DispatchQueue) {
         self.conn = conn
@@ -132,6 +135,7 @@ private final class ProxyConnection: @unchecked Sendable {
             return
         }
         let head = String(decoding: buffer[buffer.startIndex..<end.lowerBound], as: UTF8.self)
+        let rawHead = Data(buffer[buffer.startIndex..<end.upperBound])
         buffer.removeSubrange(buffer.startIndex..<end.upperBound)
         let lines = head.components(separatedBy: "\r\n")
         let first = lines.first?.split(separator: " ") ?? []
@@ -144,8 +148,28 @@ private final class ProxyConnection: @unchecked Sendable {
         if headers["origin"] != nil { return refuse(403) }
         let token = String(first[1]).split(separator: "?").first.map(String.init)?.trimmingCharacters(in: CharacterSet(charactersIn: "/")) ?? ""
         // The token is in the bot's Playwright command line, which another process of the same user could read, so it only counts
-        // from a process inside the run it was issued to. Anything else, or a peer we can't identify, is refused.
-        guard let owner = broker.owner(forToken: token, peerPid: peerPid(), parentOf: PeerProcess.parent(of:)) else { return refuse(403) }
+        // from a process inside the run it was issued to.
+        var verdict = broker.check(token: token, peerPid: peerPid(), parentOf: PeerProcess.parent(of:))
+        if verdict == .notBoundYet, bindRetries < 24 {
+            // The engine's start is recorded a moment after it launches; its Browser server can connect first. Look again shortly.
+            bindRetries += 1
+            buffer = rawHead + buffer
+            queue.asyncAfter(deadline: .now() + 0.25) { [weak self] in if let self, !self.closed { self.handshake() } }
+            return
+        }
+        let owner: BrowserOwner
+        switch verdict {
+        case .owner(let o):
+            owner = o
+        case .peerUnknown(let o):
+            // The OS couldn't tell us who is connecting. The token is valid and belongs to a live run, so let it through rather than
+            // break every bot's browser, and say so in the log.
+            Self.log.warning("Browser proxy: \(verdict.reason, privacy: .public); allowed on the token alone")
+            owner = o
+        default:
+            Self.log.error("Browser proxy refused a connection: \(verdict.reason, privacy: .public)")
+            return refuse(403)
+        }
         guard headers["upgrade"]?.lowercased() == "websocket", let key = headers["sec-websocket-key"] else { return refuse(400) }
         let accept = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
         let response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n"

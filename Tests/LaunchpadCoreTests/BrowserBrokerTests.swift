@@ -52,6 +52,20 @@ final class BrowserBrokerTests: XCTestCase {
         XCTAssertNil(broker.owner(forToken: token, peerPid: 102, parentOf: parentOf))
     }
 
+    func testCheckSaysWhyAConnectionIsRefused() {
+        let broker = BrowserBroker()
+        let parentOf: (Int32) -> Int32? = { $0 == 102 ? 100 : 50 }
+        XCTAssertEqual(broker.check(token: "nope", peerPid: 102, parentOf: parentOf), .unknownToken)
+        let t = broker.issueToken(for: a)
+        XCTAssertEqual(broker.check(token: t, peerPid: 102, parentOf: parentOf), .notBoundYet, "a connection that beats the bind is retried, not refused for good")
+        broker.bind(token: t, rootPid: 100)
+        XCTAssertEqual(broker.check(token: t, peerPid: 102, parentOf: parentOf), .owner(a))
+        XCTAssertEqual(broker.check(token: t, peerPid: 7, parentOf: parentOf), .outsideRun)
+        XCTAssertEqual(broker.check(token: t, peerPid: nil, parentOf: parentOf), .peerUnknown(a))
+        XCTAssertNil(broker.owner(forToken: t, peerPid: nil, parentOf: parentOf), "the strict form still fails closed")
+        for c in [BrowserBroker.TokenCheck.unknownToken, .notBoundYet, .outsideRun] { XCTAssertFalse(c.reason.contains(t)) }
+    }
+
     func testAParentLoopCantHangTheCheck() {
         let broker = BrowserBroker()
         let t = broker.issueToken(for: a); broker.bind(token: t, rootPid: 100)

@@ -70,18 +70,51 @@ public final class BrowserBroker: @unchecked Sendable {
         lock.lock(); if tokens[token] != nil { roots[token] = rootPid }; lock.unlock()
     }
 
-    /// Who may connect with `token`: only a process that is the bound run's process or one of its descendants. Fails closed: an
-    /// unbound token, an unknown peer or a broken chain all give nil. `parentOf` returns a process's parent (nil at the top).
-    public func owner(forToken token: String, peerPid: Int32?, parentOf: (Int32) -> Int32?) -> BrowserOwner? {
+    /// The result of checking a connection's token and process.
+    public enum TokenCheck: Equatable, Sendable {
+        case owner(BrowserOwner)
+        /// No such token (wrong, or its run ended).
+        case unknownToken
+        /// The run's process isn't recorded yet (the connection came before the engine's start was noted): retry shortly.
+        case notBoundYet
+        /// The process at the other end couldn't be identified (an OS lookup failed).
+        case peerUnknown(BrowserOwner)
+        /// The process is not inside the run's own process tree.
+        case outsideRun
+
+        /// A short plain reason for the log. Never includes the token.
+        public var reason: String {
+            switch self {
+            case .owner: return "ok"
+            case .unknownToken: return "unknown or ended token"
+            case .notBoundYet: return "run process not recorded yet"
+            case .peerUnknown: return "connecting process could not be identified"
+            case .outsideRun: return "connecting process is not inside the run that was issued this token"
+            }
+        }
+    }
+
+    /// Checks a connection. Only a process that is the bound run's own process or one of its descendants counts as the owner.
+    /// `parentOf` returns a process's parent (nil at the top). If the connecting process can't be identified at all (`peerPid` nil)
+    /// the result is `peerUnknown`: the caller decides (the token is still valid and bound to a live run).
+    public func check(token: String, peerPid: Int32?, parentOf: (Int32) -> Int32?) -> TokenCheck {
         lock.lock()
         let owner = tokens[token], root = roots[token]
         lock.unlock()
-        guard let owner, let root, var pid = peerPid else { return nil }
+        guard let owner else { return .unknownToken }
+        guard let root else { return .notBoundYet }
+        guard var pid = peerPid else { return .peerUnknown(owner) }
         for _ in 0..<64 {
-            if pid == root { return owner }
-            guard let parent = parentOf(pid), parent > 1, parent != pid else { return nil }
+            if pid == root { return .owner(owner) }
+            guard let parent = parentOf(pid), parent > 1, parent != pid else { return .outsideRun }
             pid = parent
         }
+        return .outsideRun
+    }
+
+    /// Strict form: the owner only if the process is positively inside the run. Fails closed on everything else.
+    public func owner(forToken token: String, peerPid: Int32?, parentOf: (Int32) -> Int32?) -> BrowserOwner? {
+        if case .owner(let o) = check(token: token, peerPid: peerPid, parentOf: parentOf) { return o }
         return nil
     }
 

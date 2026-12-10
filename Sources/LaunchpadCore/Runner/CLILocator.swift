@@ -48,7 +48,48 @@ public final class CLILocator: @unchecked Sendable {
         ]
         dirs += nvmDirectories(home: home)
         var seen = Set<String>()
-        return dirs.filter { !$0.isEmpty && seen.insert($0).inserted }
+        let unique = dirs.filter { !$0.isEmpty && seen.insert($0).inserted }
+        return Self.demotingBrokenShims(unique, works: shimWorks)
+    }
+
+    /// Version-manager shim folders (asdf, mise, pyenv…) come first in many login shells. A shim whose tool has no version set in the
+    /// folder it runs from exits with an error ("No version is set for command node"), and then `node` and `npx` fail for every bot, so
+    /// every tool started with npx (Browser, Supabase…) closes at startup. A shim folder whose `node` doesn't run goes to the end of
+    /// the list, so a working node elsewhere (Homebrew, nvm…) is found first; its other shims still work if nothing earlier has them.
+    static func demotingBrokenShims(_ dirs: [String], works: (String) -> Bool) -> [String] {
+        var good: [String] = [], broken: [String] = []
+        for d in dirs {
+            if d.hasSuffix("/shims"), !works(d) { broken.append(d) } else { good.append(d) }
+        }
+        return good + broken
+    }
+
+    func orderedForTesting(_ dirs: [String]) -> [String] { Self.demotingBrokenShims(dirs, works: shimWorks) }
+
+    private var shimCache: [String: Bool] = [:]
+
+    /// Does `<dir>/node` run? (Folders without a node shim count as fine.) Cached; gives up after 3 seconds.
+    private func shimWorks(_ dir: String) -> Bool {
+        lock.lock()
+        if let known = shimCache[dir] { lock.unlock(); return known }
+        lock.unlock()
+        let node = dir + "/node"
+        var ok = true
+        if fm.isExecutableFile(atPath: node) {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: node)
+            p.arguments = ["--version"]
+            p.currentDirectoryURL = fm.homeDirectoryForCurrentUser
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            if (try? p.run()) != nil {
+                let done = DispatchSemaphore(value: 0)
+                DispatchQueue.global().async { p.waitUntilExit(); done.signal() }
+                if done.wait(timeout: .now() + 3) == .timedOut { p.terminate(); ok = false } else { ok = p.terminationStatus == 0 }
+            } else { ok = false }
+        }
+        lock.lock(); shimCache[dir] = ok; lock.unlock()
+        return ok
     }
 
     private func nvmDirectories(home: String) -> [String] {

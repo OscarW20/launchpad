@@ -206,7 +206,7 @@ final class CDPFilterTests: XCTestCase {
         for method in ["Target.attachToTarget", "Target.closeTarget", "Target.activateTarget", "Target.getTargetInfo"] {
             let o = f.fromClient(["id": 7, "method": method, "params": ["targetId": "T_B"]])
             XCTAssertTrue(o.toChrome.isEmpty, method)
-            XCTAssertEqual(((o.toClient.first?["error"]) as? [String: Any])?["message"] as? String, CDPFilter.foreignTabMessage, method)
+            XCTAssertTrue((((o.toClient.first?["error"]) as? [String: Any])?["message"] as? String ?? "").hasPrefix(CDPFilter.foreignTabMessage), method)
         }
         XCTAssertTrue(broker.isOwned("T_B", by: b), "and it's still theirs")
         // A session id it was never given is refused too, even if it guesses one.
@@ -364,5 +364,44 @@ final class CDPFilterTests: XCTestCase {
         let r = f.fromChrome(["id": 10, "error": ["code": -32000, "message": "no"]])
         XCTAssertEqual(r.toClient.count, 1, "just the error")
         XCTAssertEqual(r.toChrome.first?["method"] as? String, "Target.detachFromTarget")
+    }
+
+    // MARK: newCDPSession (a session on the browser itself)
+
+    func testNewCDPSessionOnOwnTabWorksThroughABrowserSession() {
+        let broker = BrowserBroker()
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        // Playwright: Target.attachToBrowserTarget, then Target.attachToTarget on that session.
+        XCTAssertEqual(f.fromClient(["id": 20, "method": "Target.attachToBrowserTarget"]).toChrome.count, 1)
+        XCTAssertEqual(f.fromChrome(["id": 20, "result": ["sessionId": "BS"]]).toClient.count, 1)
+        let attach = f.fromClient(["id": 21, "method": "Target.attachToTarget", "sessionId": "BS", "params": ["targetId": "T_A", "flatten": true]])
+        XCTAssertEqual(attach.toChrome.count, 1, "its own tab, on the browser session")
+        let r = f.fromChrome(["id": 21, "sessionId": "BS", "result": ["sessionId": "SA2"]])
+        XCTAssertEqual(r.toClient.count, 1, "the answer reaches the bot with its session id")
+        // The new session is the bot's own and works; a nonsense one still doesn't.
+        XCTAssertEqual(f.fromClient(["id": 22, "method": "Runtime.evaluate", "sessionId": "SA2", "params": ["expression": "1"]]).toChrome.count, 1)
+        XCTAssertNotNil(f.fromClient(["id": 23, "method": "Runtime.evaluate", "sessionId": "SX"]).toClient.first?["error"])
+    }
+
+    func testABrowserSessionGetsTheSameRulesAsTheMainConnection() {
+        let broker = BrowserBroker(); broker.claim("T_B", for: b)
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        _ = f.fromClient(["id": 20, "method": "Target.attachToBrowserTarget"]); _ = f.fromChrome(["id": 20, "result": ["sessionId": "BS"]])
+        let foreign = f.fromClient(["id": 21, "method": "Target.attachToTarget", "sessionId": "BS", "params": ["targetId": "T_B"]])
+        XCTAssertTrue(foreign.toChrome.isEmpty)
+        let msg = ((foreign.toClient.first?["error"]) as? [String: Any])?["message"] as? String ?? ""
+        XCTAssertTrue(msg.hasPrefix(CDPFilter.foreignTabMessage) && msg.contains("Target.attachToTarget") && msg.contains("T_B"), msg)
+        XCTAssertEqual(foreign.toClient.first?["sessionId"] as? String, "BS", "the refusal comes back on the session it was sent on")
+        for method in ["Browser.close", "Target.createBrowserContext", "Network.getAllCookies"] {
+            XCTAssertTrue(f.fromClient(["id": 22, "method": method, "sessionId": "BS"]).toChrome.isEmpty, method)
+        }
+        // Targets listed through it are filtered too.
+        _ = f.fromClient(["id": 24, "method": "Target.getTargets", "sessionId": "BS"])
+        let list = f.fromChrome(["id": 24, "sessionId": "BS", "result": ["targetInfos": [info("T_A"), info("T_B")]]])
+        let ids = ((list.toClient[0]["result"] as! [String: Any])["targetInfos"] as! [[String: Any]]).map { $0["targetId"] as! String }
+        XCTAssertEqual(ids, ["T_A"])
+        // And another bot's tab announced on it is detached, not shown.
+        let o = f.fromChrome(["method": "Target.attachedToTarget", "sessionId": "BS", "params": ["sessionId": "SB", "targetInfo": info("T_B")]])
+        XCTAssertTrue(o.toClient.isEmpty); XCTAssertEqual(o.toChrome.first?["method"] as? String, "Target.detachFromTarget")
     }
 }

@@ -22,6 +22,11 @@ public struct CDPFilter {
     }
 
     public static let foreignTabMessage = "Not found: that tab belongs to another bot."
+    /// The refusal with what was asked for (the command and the tab or session id), so a bot, and whoever reads its log, can see which
+    /// request it was.
+    static func foreign(_ method: String, _ id: String?) -> String {
+        foreignTabMessage + " (" + method + (id.map { " " + $0 } ?? "") + ")"
+    }
     public static let refusedMessage = "Not allowed: the browser belongs to Launchpad, and bots can't close it or its windows."
 
     /// Commands that name a tab and are refused for one the bot doesn't own.
@@ -40,6 +45,9 @@ public struct CDPFilter {
     public let owner: BrowserOwner
     private let broker: BrowserBroker
     private var pending: [Int: (method: String, targetId: String?)] = [:]
+    /// Sessions on the browser itself (`Target.attachToBrowserTarget`, which Playwright uses for `newCDPSession`). Commands on them get
+    /// the same rules as the bot's own connection, because they can reach the same tabs.
+    private var browserSessions: Set<String> = []
     private var sessions: [String: String] = [:]          // session id -> tab it belongs to (children share their parent's)
     private var internalIds: Set<Int> = []
     private var nextInternal = 900_000
@@ -123,16 +131,16 @@ public struct CDPFilter {
         }
         if broker.isLocked { reply(broker.lockMessage); return out }
         if !ready { held.append(m); return out }
-        if let sessionId, sessions[sessionId] == nil { reply(CDPFilter.foreignTabMessage); return out }
+        if let sessionId, sessions[sessionId] == nil, !browserSessions.contains(sessionId) { reply(Self.foreign(method, sessionId)); return out }
         if Self.refused.contains(method) { reply(Self.refusedMessage); return out }
         let params = m["params"] as? [String: Any] ?? [:]
         let targetId = params["targetId"] as? String
         if Self.tabCommands.contains(method), let targetId, !broker.isOwned(targetId, by: owner) {
-            reply(Self.foreignTabMessage); return out
+            reply(Self.foreign(method, targetId)); return out
         }
         // Any command that names a session (detach, sendMessageToTarget, …) must name one of the bot's own.
-        if let s = params["sessionId"] as? String, sessions[s] == nil {
-            reply(Self.foreignTabMessage); return out
+        if let s = params["sessionId"] as? String, sessions[s] == nil, !browserSessions.contains(s) {
+            reply(Self.foreign(method, s)); return out
         }
         if let id { pending[id] = (method, targetId) }
         if method == "Target.createTarget", id != nil { createsInFlight += 1 }
@@ -151,7 +159,7 @@ public struct CDPFilter {
             }
             let request = pending.removeValue(forKey: id)
             var m = m
-            if let sid = m["sessionId"] as? String, sessions[sid] == nil { return out }
+            if let sid = m["sessionId"] as? String, sessions[sid] == nil, !browserSessions.contains(sid) { return out }
             if request?.method == "Target.createTarget" {
                 // Chrome announces the new tab before this reply. Claim it now, then let the held announcements through (in Chrome's
                 // order, before the reply) or drop the ones that turn out to be someone else's.
@@ -167,6 +175,8 @@ public struct CDPFilter {
                 switch request?.method {
                 case "Target.createTarget":
                     break
+                case "Target.attachToBrowserTarget":
+                    if let s = result["sessionId"] as? String { browserSessions.insert(s) }
                 case "Target.attachToTarget":
                     if let s = result["sessionId"] as? String, let t = request?.targetId { sessions[s] = t }
                 case "Target.getTargets":
@@ -185,7 +195,10 @@ public struct CDPFilter {
 
         let method = m["method"] as? String ?? ""
         let params = m["params"] as? [String: Any] ?? [:]
-        let parentSession = m["sessionId"] as? String
+        // An event on a browser session is the browser's own news, handled like the bot's main connection (it still goes out with its
+        // session id, since `m` is forwarded as is).
+        let onBrowserSession = (m["sessionId"] as? String).map { browserSessions.contains($0) } ?? false
+        let parentSession = onBrowserSession ? nil : m["sessionId"] as? String
 
         switch method {
         case "Target.targetCreated", "Target.targetInfoChanged":
@@ -219,7 +232,9 @@ public struct CDPFilter {
                 out.toChrome.append(["id": id, "method": "Target.detachFromTarget", "params": ["sessionId": s]])
             }
         case "Target.detachedFromTarget":
-            guard let s = params["sessionId"] as? String, sessions.removeValue(forKey: s) != nil else { return out }
+            guard let s = params["sessionId"] as? String else { return out }
+            if browserSessions.remove(s) != nil { out.toClient.append(m); return out }
+            guard sessions.removeValue(forKey: s) != nil else { return out }
             out.toClient.append(m)
         case "Browser.downloadWillBegin":
             // The download's frame id is its tab's target id.

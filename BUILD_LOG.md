@@ -2212,3 +2212,11 @@ Tester pointed out that opening Chrome's control port in the pane lets plain pag
 - What it costs: any bot (or a page that tricks one) can read other bots' tabs and the pages you're signed in to. That is the request. The Browsers panel still lists only tabs bots opened.
 - Checked end to end (real Chrome + real Playwright bots + the real Swift filter, `workspace/browser-broker/e2e/t10.mjs`): shared: bot B sees A's tab, types into it, copies A's input into its own new tab, closes A's tab, `Browser.close` refused; isolated: B sees only its own tab, A's tab untouched.
 - Tests: 5 new in `CDPFilterTests` (shared sees/uses everything incl. user tabs, pinned and kill commands still refused, lock respected, existing pages used instead of a blank, turning it off takes tabs back at once, default off in the broker). The app default (on) is in `SharedBrowserHost.sharedTabs`. Not tested: the Settings toggle on screen.
+
+## Chrome view pane, spike (Frontend, 2026-12-10)
+
+A live view of the app's Chrome beside the chat, like the simulator pane. Off by default (Settings › Chrome view (experimental)); header "Chrome view" button when on.
+- **Core `ChromeViewInput`:** pure builders for mouse, wheel, key (typed characters, named keys, Mac editing commands for Command+A/C/V/X/Z), screencast start/stop/ack, frame parsing, picture-to-page point mapping and fitting, and the `/json/list` page filter. 8 tests.
+- **App:** `ChromeViewClient` (CDP over a WebSocket to Chrome's browser endpoint, as the user, not through the bots' proxy), `ChromeViewCenter` and `ChromeViewPane` (tab strip, address bar, back/forward/reload, new/close tab, bring Chrome forward, input view that maps your mouse, scroll and keys to the page).
+- **Checked outside the app** against a throwaway headless Chrome on port 9444 (client check in `workspace/browser-spike/`): frames, click, typing, Command+A, Backspace, wheel, stop. Not checked: the pane in the running app, passkeys (the pane can't show Chrome's native prompts; see `workspace/browser-spike.md`).
+- **Tests:** suite 896, 0 failures, 4 skips.

@@ -131,6 +131,10 @@ struct RootView: View {
                         Rectangle().fill(Theme.line).frame(width: 1)
                         WebPanePane()
                     }
+                    if ChromeViewCenter.shared.enabled && ChromeViewCenter.shared.paneOpen {
+                        Rectangle().fill(Theme.line).frame(width: 1)
+                        ChromeViewPane()
+                    }
                 }
             } else {
                 EmptyDetail(

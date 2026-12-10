@@ -154,6 +154,8 @@ struct SettingsView: View {
             BrowserSharingSettingsSection()
             WebPaneSettingsSection()
 
+            ChromeViewSettingsSection()
+
             ComputerUseSection()
 
             Section {

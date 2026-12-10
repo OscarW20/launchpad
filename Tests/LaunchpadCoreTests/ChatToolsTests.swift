@@ -58,7 +58,7 @@ final class ChatToolsTests: XCTestCase {
 
         let list = try json(s.handle(line: #"{"jsonrpc":"2.0","id":"two","method":"tools/list"}"#))
         let tools = try XCTUnwrap((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.compactMap { $0["name"] as? String }.sorted(), ChatToolsServer.toolNames.filter { $0 != "simulator" && $0 != "webpane" }.sorted(), "the simulator and built-in browser tools are only listed when switched on for the bot")
+        XCTAssertEqual(tools.compactMap { $0["name"] as? String }.sorted(), ChatToolsServer.toolNames.filter { $0 != "simulator" && $0 != "webpane" && $0 != "move_secret" }.sorted(), "the simulator and built-in browser tools are only listed when switched on for the bot")
         XCTAssertFalse(tools.contains { ($0["name"] as? String) == "send_sticker" })
         for t in tools { XCTAssertNotNil(t["inputSchema"] as? [String: Any], "\(t["name"] ?? "")") }
 

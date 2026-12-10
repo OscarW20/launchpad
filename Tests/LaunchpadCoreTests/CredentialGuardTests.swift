@@ -88,7 +88,9 @@ final class CredentialGuardTests: XCTestCase {
     func testWaysAroundItAreRefused() {
         for command in shellWaysAround {
             // `cd ~; …` only means the home folder when the guard's home is the real one, which it is here.
-            XCTAssertEqual(shell(command), refused, command)
+            // (A refusal that names Supabase or Vercel also points to the `move_secret` tool.)
+            guard case .deny(let why) = shell(command) else { XCTFail("\(command) should be refused"); continue }
+            XCTAssertTrue(why.hasPrefix(CredentialFiles.reason), command)
         }
     }
 

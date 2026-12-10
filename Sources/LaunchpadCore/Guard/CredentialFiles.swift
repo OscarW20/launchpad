@@ -36,6 +36,9 @@ public enum CredentialFiles {
 
     public static let reason = "That reaches a credentials file or the Keychain (SSH keys, cloud and GitHub sign-ins, browser data, saved passwords). A bot never needs them: connectors and the user's sign-ins are already set up for the tools it uses. If you really need something from there, ask the user. Don't try another way to read it."
 
+    /// Where a bot that only wanted to move a key between services is sent instead.
+    public static let relayHint = "To copy a key from Supabase into Vercel, use the move_secret tool: the app carries the key and you never see it (it needs Full freedom in the group)."
+
     /// `security` (the Keychain tool) subcommands that print, export, unlock or change what's in a keychain.
     static let keychainSubcommands: Set<String> = [
         "find-generic-password", "find-internet-password", "find-key", "dump-keychain", "export", "import", "unlock-keychain",
@@ -115,7 +118,9 @@ extension GuardEngine {
     static func credentialShellReason(_ command: String, cwd: String, config: GuardConfig) -> String? {
         let roots = config.credentialRoots
         // Commands that print a sign-in or a keychain item.
-        if matches(command, CredentialFiles.printingPatterns) { return CredentialFiles.reason }
+        if matches(command, CredentialFiles.printingPatterns) {
+            return CredentialFiles.reason + (command.lowercased().contains("supabase") || command.lowercased().contains("vercel") ? " " + CredentialFiles.relayHint : "")
+        }
 
         for (c, cur) in ShellParser.walk(command, cwd: cwd) {
             guard let head = c.head else { continue }

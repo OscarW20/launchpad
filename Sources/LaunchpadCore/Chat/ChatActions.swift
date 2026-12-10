@@ -92,10 +92,17 @@ public struct ChatToolsConfig: Equatable, Sendable {
     public var webPaneDir: String?
     public var webPaneToken: String?
     public var webPane: Bool { !(webPaneDir ?? "").isEmpty && !(webPaneToken ?? "").isEmpty }
+    /// The secret relay (`move_secret` tool): its bridge folder and this run's token. Only bots that deploy get it (see `ChatToolsRun.wantsRelay`).
+    public var relayDir: String?
+    public var relayToken: String?
+    public var relay: Bool { !(relayDir ?? "").isEmpty && !(relayToken ?? "").isEmpty }
 
     public init(actionsFile: String? = nil, planAnswerFile: String? = nil, planWait: Int = 0, claimsFile: String? = nil,
                 botName: String = "A bot", botId: String? = nil, routinesFile: String? = nil, routineTarget: String? = nil,
-                simulator: Bool = false, webPaneDir: String? = nil, webPaneToken: String? = nil) {
+                simulator: Bool = false, webPaneDir: String? = nil, webPaneToken: String? = nil,
+                relayDir: String? = nil, relayToken: String? = nil) {
+        self.relayDir = relayDir
+        self.relayToken = relayToken
         self.simulator = simulator
         self.webPaneDir = webPaneDir
         self.webPaneToken = webPaneToken
@@ -115,6 +122,7 @@ public struct ChatToolsConfig: Equatable, Sendable {
         ("--claims", "LP_CLAIMS_FILE"), ("--bot-name", "LP_BOT_NAME"), ("--bot-id", "LP_BOT_ID"),
         ("--routines", "LP_ROUTINES_FILE"), ("--routine-target", "LP_ROUTINE_TARGET"), ("--simulator", "LP_SIMULATOR"),
         ("--webpane-dir", "LP_WEBPANE_DIR"), ("--webpane-token", "LP_WEBPANE_TOKEN"),
+        ("--relay-dir", "LP_RELAY_DIR"), ("--relay-token", "LP_RELAY_TOKEN"),
     ]
 
     /// Flags win over the environment.
@@ -137,7 +145,8 @@ public struct ChatToolsConfig: Equatable, Sendable {
                                botName: values["--bot-name"] ?? "A bot", botId: values["--bot-id"],
                                routinesFile: values["--routines"], routineTarget: values["--routine-target"],
                                simulator: ["1", "true", "yes"].contains((values["--simulator"] ?? "").lowercased()),
-                               webPaneDir: values["--webpane-dir"], webPaneToken: values["--webpane-token"])
+                               webPaneDir: values["--webpane-dir"], webPaneToken: values["--webpane-token"],
+                               relayDir: values["--relay-dir"], relayToken: values["--relay-token"])
     }
 
     public var arguments: [String] {
@@ -154,6 +163,8 @@ public struct ChatToolsConfig: Equatable, Sendable {
         if simulator { out += ["--simulator", "1"] }
         add("--webpane-dir", webPaneDir)
         add("--webpane-token", webPaneToken)
+        add("--relay-dir", relayDir)
+        add("--relay-token", relayToken)
         return out
     }
 }

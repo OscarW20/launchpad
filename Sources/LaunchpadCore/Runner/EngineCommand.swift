@@ -16,6 +16,8 @@ public struct EngineInvocation: Equatable, Sendable {
     public var browserToken: String?
     /// The run's built-in browser token, likewise.
     public var paneToken: String?
+    /// The run's secret-relay token, likewise.
+    public var relayToken: String?
     /// Local engine: the HTTP call to make instead of launching a process (`arguments` and `stdin` are unused).
     public var local: LocalModelRequest?
 
@@ -41,7 +43,7 @@ public struct EngineInvocation: Equatable, Sendable {
 
 /// Everything beyond the bot itself that shapes a run.
 extension EngineInvocation {
-    func withBrowserToken(_ token: String?, pane: String? = nil) -> EngineInvocation { var c = self; c.browserToken = token; c.paneToken = pane; return c }
+    func withBrowserToken(_ token: String?, pane: String? = nil, relay: String? = nil) -> EngineInvocation { var c = self; c.browserToken = token; c.paneToken = pane; c.relayToken = relay; return c }
 }
 
 public struct RunOptions: Equatable, Sendable {
@@ -79,6 +81,7 @@ public struct RunOptions: Equatable, Sendable {
     public var browserToken: String?
     /// The run's built-in browser token (`WebPaneCenter`), likewise.
     public var paneToken: String?
+    public var relayToken: String?
     /// Model for bots that don't name one (e.g. "sonnet"). nil = Claude Code's own default (usually the top model).
     public var defaultModel: String?
     /// Claude thinking effort for the run ("low", "medium", "high"); nil = Claude Code's default.
@@ -224,7 +227,7 @@ public enum EngineCommand {
         return EngineInvocation(engine: .claude, arguments: args, stdin: input, workingDirectory: botDirectory,
                                 plannedSessionId: planned,
                                 environment: EngineCompaction.environment(options.environment, engine: .claude, settings: options.autoCompact),
-                                sandboxProfile: options.sandboxProfile).withBrowserToken(options.browserToken, pane: options.paneToken)
+                                sandboxProfile: options.sandboxProfile).withBrowserToken(options.browserToken, pane: options.paneToken, relay: options.relayToken)
     }
 
     /// `codex exec --json …  -` or `codex exec resume --json … THREAD -`, prompt on stdin.
@@ -274,7 +277,7 @@ public enum EngineCommand {
         // Our sandbox goes around Codex only when Codex runs without its own (macOS can't nest them).
         let outer = args.contains("--dangerously-bypass-approvals-and-sandbox") ? options.sandboxProfile : nil
         return EngineInvocation(engine: .codex, arguments: args, stdin: input, workingDirectory: botDirectory,
-                                plannedSessionId: forking ? nil : threadId, environment: options.environment, sandboxProfile: outer).withBrowserToken(options.browserToken, pane: options.paneToken)
+                                plannedSessionId: forking ? nil : threadId, environment: options.environment, sandboxProfile: outer).withBrowserToken(options.browserToken, pane: options.paneToken, relay: options.relayToken)
     }
 
     /// A one-off run that keeps no session, e.g. drafting a skill from a chat.

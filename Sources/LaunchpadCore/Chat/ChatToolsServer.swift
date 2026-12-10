@@ -65,7 +65,7 @@ public final class ChatToolsServer {
         case "ping":
             return result([:])
         case "tools/list":
-            return result(["tools": Self.tools(simulator: config.simulator, webPane: config.webPane)])
+            return result(["tools": Self.tools(simulator: config.simulator, webPane: config.webPane, relay: config.relay)])
         case "tools/call":
             let name = params["name"] as? String ?? ""
             let args = params["arguments"] as? [String: Any] ?? [:]
@@ -75,6 +75,13 @@ public final class ChatToolsServer {
                 }
                 let (content, isError) = simulator.call(args)
                 return result(["content": content, "isError": isError])
+            }
+            if name == SecretRelayTool.name {
+                guard config.relay, let dir = config.relayDir, let token = config.relayToken else {
+                    return result(["content": [["type": "text", "text": "The secret relay isn't switched on for this bot."]], "isError": true])
+                }
+                let (text, isError) = SecretRelayTool.call(args, dir: URL(fileURLWithPath: dir), token: token)
+                return result(["content": [["type": "text", "text": text]], "isError": isError])
             }
             if name == WebPaneTool.name {
                 guard config.webPane, let dir = config.webPaneDir, let token = config.webPaneToken else {
@@ -319,13 +326,13 @@ public final class ChatToolsServer {
     // MARK: Tool list
 
     public static let toolNames = ["create_routine", "list_routines", "ask_user", "share_plan", "react", "send_gif",
-                                   "start_poll", "vote", "use_app", "done_with_app", "report_problem", SimulatorTool.name, WebPaneTool.name]
+                                   "start_poll", "vote", "use_app", "done_with_app", "report_problem", SimulatorTool.name, WebPaneTool.name, SecretRelayTool.name]
 
     /// What a bot is offered: everything except the simulator unless it's switched on (see `ChatToolsRun.wantsSimulator`).
-    public static func tools(simulator: Bool, webPane: Bool = false) -> [[String: Any]] {
+    public static func tools(simulator: Bool, webPane: Bool = false, relay: Bool = false) -> [[String: Any]] {
         allTools.filter {
             let n = $0["name"] as? String
-            return (simulator || n != SimulatorTool.name) && (webPane || n != WebPaneTool.name)
+            return (simulator || n != SimulatorTool.name) && (webPane || n != WebPaneTool.name) && (relay || n != SecretRelayTool.name)
         }
     }
 
@@ -394,6 +401,7 @@ public final class ChatToolsServer {
              "inputSchema": ["type": obj, "properties": ["app": ["type": s]]] as [String: Any]],
             SimulatorTool.schema,
             WebPaneTool.schema,
+            SecretRelayTool.schema,
         ]
     }
 }

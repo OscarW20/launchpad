@@ -61,6 +61,9 @@ public struct ChatToolsRun: Sendable {
     /// The built-in browser's bridge folder and this run's secret, set by the app only while that browser is switched on.
     public var webPaneDir: String?
     public var webPaneToken: String?
+    /// The secret relay's bridge folder and this run's token, set by the app for bots that deploy.
+    public var relayDir: String?
+    public var relayToken: String?
 
     public init(runId: String, chat: ChatMeta, bot: Bot, planWait: Int = 0, paths: LaunchpadPaths) {
         self.runId = runId
@@ -78,7 +81,13 @@ public struct ChatToolsRun: Sendable {
         ChatToolsConfig(actionsFile: actionsFile.path, planAnswerFile: planAnswerFile.path, planWait: planWait,
                         claimsFile: paths.appClaimsFile.path, botName: bot.name, botId: bot.id,
                         routinesFile: paths.routinesFile.path, routineTarget: routineTarget, simulator: Self.wantsSimulator(bot),
-                        webPaneDir: webPaneDir, webPaneToken: webPaneToken)
+                        webPaneDir: webPaneDir, webPaneToken: webPaneToken, relayDir: relayDir, relayToken: relayToken)
+    }
+
+    /// The `move_secret` schema is sent on every turn, so only bots whose job is shipping or backend work get it.
+    public static func wantsRelay(_ bot: Bot) -> Bool {
+        let text = "\(bot.id) \(bot.name) \(bot.role)".lowercased()
+        return ["backend", "ship", "release", "deploy", "devops", "supabase", "vercel", "lead", "chief"].contains { text.contains($0) }
     }
 
     /// The simulator tool's schema is about 460 tokens on every turn, so only bots that test or build phone apps get it.

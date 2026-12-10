@@ -102,6 +102,7 @@ struct RunSetup {
     var browserToken: String?
     /// The built-in browser's secret for this reply (nil when that browser is off).
     var webPaneToken: String?
+    var relayToken: String?
     /// Why the bot mustn't run (shown instead of a reply).
     var refusal: String?
     /// The launchpad-chat server for this reply (nil when it isn't bundled, or for local models).
@@ -312,6 +313,7 @@ final class AppModel {
             Task { @MainActor in
                 if let token = inv.browserToken { SharedBrowserHost.shared.broker.bind(token: token, rootPid: pid) }
                 if let token = inv.paneToken { WebPaneCenter.shared.bind(token: token, rootPid: pid) }
+                if let token = inv.relayToken { SecretRelayCenter.shared.bind(token: token, rootPid: pid) }
             }
         }
         memory = MemoryStore(paths: paths)
@@ -1409,6 +1411,15 @@ final class AppModel {
                 // tied to this token, so every `webpane` call is refused ("The browser isn't available to this run").
                 o.paneToken = pane.token
             }
+            // The secret relay (`move_secret`), for bots that deploy: this reply's own token. Moving a key needs Full freedom in the group.
+            if ChatToolsRun.wantsRelay(bot),
+               let relay = SecretRelayCenter.shared.issue(owner: BrowserOwner(botId: bot.id, scope: chat.kind == .group ? (chat.groupId ?? "") : ""),
+                                                          free: free, paths: paths, secrets: secrets) {
+                tools.relayDir = relay.dir
+                tools.relayToken = relay.token
+                setup.relayToken = relay.token
+                o.relayToken = relay.token      // on `o`, like the pane's: `setup.options = o` below replaces anything set on it
+            }
             if let exe = ChatToolsSetup.executable(nextTo: Bundle.main.executableURL), (try? tools.prepare()) != nil {
                 o.connectors.append(tools.connector(executable: exe))
                 setup.tools = tools
@@ -1732,6 +1743,7 @@ final class AppModel {
         if let token = setup.gatewayToken { SiteGateway.shared.revoke(token) }
         if let token = setup.browserToken { SharedBrowserHost.shared.revoke(token: token) }
         if let token = setup.webPaneToken { WebPaneCenter.shared.revoke(token: token) }
+        if let token = setup.relayToken { SecretRelayCenter.shared.revoke(token: token) }
 
         let run = live[chatId]?.first { $0.id == runId } ?? start
         if !isSide {

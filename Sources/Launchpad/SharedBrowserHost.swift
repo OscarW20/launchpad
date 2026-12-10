@@ -28,6 +28,16 @@ final class SharedBrowserHost {
         guard !configured else { return }
         configured = true
         broker = BrowserBroker(file: paths.launchpadData.appendingPathComponent("browser-tabs.json"))
+        broker.sharedTabs = Self.sharedTabs
+    }
+
+    /// Settings › Browser › "Shared tabs". On (the default): every bot can see and use every tab in the app's Chrome. Applies at once.
+    static var sharedTabs: Bool {
+        get { UserDefaults.standard.object(forKey: "browserSharedTabs") as? Bool ?? true }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "browserSharedTabs")
+            SharedBrowserHost.shared.broker.sharedTabs = newValue
+        }
     }
 
     /// A fresh secret address for one run of `owner`, through the proxy (so it sees only its own tabs). Nil if the browser or

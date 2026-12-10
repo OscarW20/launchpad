@@ -48,6 +48,7 @@ public final class BrowserBroker: @unchecked Sendable {
     private var tokens: [String: BrowserOwner] = [:]
     private var roots: [String: Int32] = [:]
     private var locked = false
+    private var shared = false
     private var lockedReason = ""
     private let file: URL?
     private let now: () -> Date
@@ -213,6 +214,16 @@ public final class BrowserBroker: @unchecked Sendable {
         for t in gone { byTarget[t.targetId] = nil }
         save()
         return gone.sorted { $0.targetId < $1.targetId }
+    }
+
+    // MARK: Shared tabs
+
+    /// On: every bot can see and use every tab in the app's Chrome (list, switch, read, type, close, copy between them), including tabs you
+    /// opened yourself. Off: a bot only sees and drives tabs it opened. Either way: bots can't close Chrome, can't wipe sign-ins, can't close a
+    /// pinned tab, and the sign-in lock applies. Changes take effect on the next message of every connection.
+    public var sharedTabs: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return shared }
+        set { lock.lock(); shared = newValue; lock.unlock() }
     }
 
     // MARK: Sign-in lock

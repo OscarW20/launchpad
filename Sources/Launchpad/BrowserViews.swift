@@ -127,4 +127,21 @@ struct BrowsersPanel: View {
         locked = on
     }
 }
+
+/// Settings › Browser: whether bots can use each other's tabs in Chrome.
+struct BrowserSharingSettingsSection: View {
+    @State private var shared = SharedBrowserHost.sharedTabs
+
+    var body: some View {
+        Section {
+            Toggle("Shared tabs", isOn: Binding(get: { shared }, set: { shared = $0; SharedBrowserHost.sharedTabs = $0 }))
+        } header: {
+            Text("Browser (Chrome)")
+        } footer: {
+            Text(shared
+                 ? "Every bot can see and use every tab in the browser, including ones you opened: switch between them, read, type, copy things across, close. Sign-ins are shared too. Bots still can't close the browser, wipe sign-ins, or close a tab you've pinned, and the sign-in lock still works."
+                 : "Each bot sees and drives only the tabs it opened. Another bot's tabs, and yours, are invisible to it.")
+        }
+    }
+}
 #endif

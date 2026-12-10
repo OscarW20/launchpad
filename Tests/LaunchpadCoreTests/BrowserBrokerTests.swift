@@ -441,4 +441,73 @@ final class CDPFilterTests: XCTestCase {
         broker.setPinned("T_A", false)
         XCTAssertEqual(f.fromClient(["id": 33, "method": "Target.closeTarget", "params": ["targetId": "T_A"]]).toChrome.count, 1)
     }
+
+    // MARK: Shared tabs (every bot can use every tab)
+
+    func testWithSharedTabsABotSeesAndUsesEveryTab() {
+        let broker = BrowserBroker(); broker.sharedTabs = true
+        broker.claim("T_B", for: b)
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        // The other bot's tab, and one you opened by hand, are announced and attachable.
+        XCTAssertEqual(f.fromChrome(attached("T_B", session: "SB")).toClient.count, 1)
+        let o = f.fromChrome(attached("T_USER", session: "SU"))
+        XCTAssertEqual(o.toClient.count, 1); XCTAssertTrue(o.toChrome.isEmpty, "not detached")
+        _ = f.fromClient(["id": 5, "method": "Target.getTargets"])
+        let r = f.fromChrome(["id": 5, "result": ["targetInfos": [info("T_A"), info("T_B"), info("T_USER")]]])
+        XCTAssertEqual(((r.toClient[0]["result"] as! [String: Any])["targetInfos"] as! [[String: Any]]).count, 3)
+        for method in ["Target.attachToTarget", "Target.activateTarget", "Target.getTargetInfo"] {
+            XCTAssertEqual(f.fromClient(["id": 6, "method": method, "params": ["targetId": "T_B"]]).toChrome.count, 1, method)
+        }
+        // Driving the other bot's tab through its session works too.
+        XCTAssertEqual(f.fromClient(["id": 7, "method": "Runtime.evaluate", "sessionId": "SB", "params": ["expression": "document.title"]]).toChrome.count, 1)
+        XCTAssertEqual(f.fromChrome(["method": "Page.loadEventFired", "sessionId": "SB", "params": [String: Any]()]).toClient.count, 1)
+        XCTAssertEqual(f.fromChrome(["method": "Target.targetCreated", "params": ["targetInfo": info("T_B")]]).toClient.count, 1)
+        // And it can close it, unless it's pinned.
+        XCTAssertEqual(f.fromClient(["id": 8, "method": "Target.closeTarget", "params": ["targetId": "T_B"]]).toChrome.count, 1)
+        broker.setPinned("T_B", true)
+        XCTAssertTrue(f.fromClient(["id": 9, "method": "Target.closeTarget", "params": ["targetId": "T_B"]]).toChrome.isEmpty)
+    }
+
+    func testSharedTabsStillRefuseTheKillCommandsAndRespectTheLock() {
+        let broker = BrowserBroker(); broker.sharedTabs = true
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        for method in ["Browser.close", "Target.disposeBrowserContext", "Network.clearBrowserCookies", "Network.getAllCookies", "Page.crash",
+                       "Storage.clearDataForOrigin", "Target.createBrowserContext"] {
+            XCTAssertTrue(f.fromClient(["id": 2, "method": method]).toChrome.isEmpty, method)
+        }
+        broker.lockBrowser()
+        XCTAssertTrue(f.fromClient(["id": 3, "method": "Target.getTargets"]).toChrome.isEmpty)
+        broker.unlockBrowser()
+        XCTAssertEqual(f.fromClient(["id": 4, "method": "Target.getTargets"]).toChrome.count, 1)
+    }
+
+    func testSharedTabsUsePagesThatAreAlreadyOpenInsteadOfOpeningABlankOne() {
+        let broker = BrowserBroker(); broker.sharedTabs = true
+        var f = CDPFilter(owner: a, broker: broker)
+        let start = f.start()
+        let listed = f.fromChrome(["id": start.toChrome[0]["id"] as! Int, "result": ["targetInfos": [info("T_USER")]]])
+        XCTAssertTrue(listed.toChrome.isEmpty, "Playwright gets its first page from the open ones")
+        // With nothing open, it still gets a blank one.
+        var g = CDPFilter(owner: b, broker: broker)
+        let s2 = g.start()
+        XCTAssertEqual(g.fromChrome(["id": s2.toChrome[0]["id"] as! Int, "result": ["targetInfos": [[String: Any]]()]]).toChrome.first?["method"] as? String, "Target.createTarget")
+    }
+
+    func testTurningSharedTabsOffTakesBackOtherBotsTabsAtOnce() {
+        let broker = BrowserBroker(); broker.sharedTabs = true
+        broker.claim("T_B", for: b)
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        _ = f.fromChrome(attached("T_B", session: "SB"))
+        XCTAssertEqual(f.fromClient(["id": 1, "method": "Runtime.evaluate", "sessionId": "SB"]).toChrome.count, 1)
+        broker.sharedTabs = false
+        let refused = f.fromClient(["id": 2, "method": "Runtime.evaluate", "sessionId": "SB"])
+        XCTAssertTrue(refused.toChrome.isEmpty); XCTAssertNotNil(refused.toClient.first?["error"])
+        XCTAssertTrue(f.fromChrome(["method": "Page.loadEventFired", "sessionId": "SB", "params": [String: Any]()]).toClient.isEmpty, "and its events stop")
+        XCTAssertTrue(f.fromClient(["id": 3, "method": "Target.attachToTarget", "params": ["targetId": "T_B"]]).toChrome.isEmpty)
+        XCTAssertEqual(f.fromClient(["id": 4, "method": "Runtime.evaluate", "sessionId": "SA"]).toChrome.count, 1, "its own tab is untouched")
+    }
+
+    func testSharedTabsIsOffByDefaultInTheBrokerSoIsolationHoldsUnlessTheAppTurnsItOn() {
+        XCTAssertFalse(BrowserBroker().sharedTabs)
+    }
 }

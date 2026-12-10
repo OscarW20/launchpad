@@ -6,7 +6,7 @@ import Foundation
 /// It is pure message rewriting (no sockets), so it's tested here with captured CDP messages. `BrowserBroker` holds who owns what.
 ///
 /// What it enforces:
-/// - Tabs the bot doesn't own never appear (`Target.getTargets`, `targetCreated`, `attachedToTarget`, …) and are detached from
+/// - Unless `BrowserBroker.sharedTabs` is on (then every tab is visible and usable), tabs the bot doesn't own never appear (`Target.getTargets`, `targetCreated`, `attachedToTarget`, …) and are detached from
 ///   its session; attaching to, closing, activating or reading one by id is refused as if it didn't exist.
 /// - Anything under a session the bot never attached is refused or dropped.
 /// - A tab the bot opens, or a popup an owned tab opens, becomes the bot's.
@@ -97,7 +97,8 @@ public struct CDPFilter {
             if m["error"] == nil {
                 for t in broker.tabs(of: owner) where !live.contains(t.targetId) { broker.forget(t.targetId) }
             }
-            if broker.tabs(of: owner).isEmpty {
+            // With shared tabs the bot can use any page that's already open, and Playwright gets its first page from those.
+            if broker.tabs(of: owner).isEmpty, !(broker.sharedTabs && !live.isEmpty) {
                 let id = takeInternal()
                 initId = id
                 starting = .creating
@@ -138,10 +139,12 @@ public struct CDPFilter {
         if broker.isLocked { reply(broker.lockMessage); return out }
         if !ready { held.append(m); return out }
         if let sessionId, sessions[sessionId] == nil, !browserSessions.contains(sessionId) { reply(Self.foreign(method, sessionId)); return out }
+        // A session on another bot's tab, kept from a time when tabs were shared, stops working once they aren't.
+        if let sessionId, let tab = sessions[sessionId], !permits(tab) { reply(Self.foreign(method, sessionId)); return out }
         if Self.refused.contains(method) { reply(Self.refusedMessage); return out }
         let params = m["params"] as? [String: Any] ?? [:]
         let targetId = params["targetId"] as? String
-        if Self.tabCommands.contains(method), let targetId, !broker.isOwned(targetId, by: owner) {
+        if Self.tabCommands.contains(method), let targetId, !permits(targetId) {
             reply(Self.foreign(method, targetId)); return out
         }
         // A tab kept open for the user can't be closed by a bot, by id or through its own session.
@@ -190,7 +193,7 @@ public struct CDPFilter {
                     if let s = result["sessionId"] as? String, let t = request?.targetId { sessions[s] = t }
                 case "Target.getTargets":
                     if let infos = result["targetInfos"] as? [[String: Any]] {
-                        result["targetInfos"] = infos.filter { ($0["targetId"] as? String).map { broker.isOwned($0, by: owner) } ?? false }
+                        result["targetInfos"] = infos.filter { ($0["targetId"] as? String).map { permits($0) } ?? false }
                         m["result"] = result
                     }
                 case "Target.closeTarget":
@@ -214,11 +217,11 @@ public struct CDPFilter {
             guard let info = params["targetInfo"] as? [String: Any], let t = info["targetId"] as? String else { return out }
             adoptPopup(info)
             if holdsForCreate(info) { heldEvents.append(m); return out }
-            guard broker.isOwned(t, by: owner) else { return out }
+            guard permits(t) else { return out }
             broker.update(t, title: info["title"] as? String ?? "", url: info["url"] as? String ?? "")
             out.toClient.append(m)
         case "Target.targetDestroyed":
-            guard let t = params["targetId"] as? String, broker.isOwned(t, by: owner) else { return out }
+            guard let t = params["targetId"] as? String, permits(t) else { return out }
             broker.forget(t)
             out.toClient.append(m)
         case "Target.attachedToTarget":
@@ -240,7 +243,7 @@ public struct CDPFilter {
             }
             adoptPopup(info)
             if holdsForCreate(info) { heldEvents.append(m); return out }
-            if broker.isOwned(t, by: owner) {
+            if permits(t) {
                 sessions[s] = t
                 out.toClient.append(m)
             } else {
@@ -254,7 +257,7 @@ public struct CDPFilter {
             out.toClient.append(m)
         case "Browser.downloadWillBegin":
             // The download's frame id is its tab's target id.
-            guard let frame = params["frameId"] as? String, broker.isOwned(frame, by: owner) else { return out }
+            guard let frame = params["frameId"] as? String, permits(frame) else { return out }
             if let g = params["guid"] as? String { downloads.insert(g) }
             out.toClient.append(m)
         case "Browser.downloadProgress":
@@ -263,16 +266,19 @@ public struct CDPFilter {
             out.toClient.append(m)
         default:
             if let parentSession {
-                if sessions[parentSession] != nil { out.toClient.append(m) }
+                if let tab = sessions[parentSession], permits(tab) { out.toClient.append(m) }
             }
             // Other browser-wide events aren't passed on: they could describe other bots' tabs.
         }
         return out
     }
 
+    /// May this bot see and use this tab: its own, or any tab while tabs are shared.
+    private func permits(_ targetId: String) -> Bool { broker.sharedTabs || broker.isOwned(targetId, by: owner) }
+
     /// A new page nobody owns yet, while this bot has a `createTarget` waiting for its answer: it may be the bot's own tab.
     private func holdsForCreate(_ info: [String: Any]) -> Bool {
-        guard createsInFlight > 0, info["type"] as? String == "page", let t = info["targetId"] as? String else { return false }
+        guard !broker.sharedTabs, createsInFlight > 0, info["type"] as? String == "page", let t = info["targetId"] as? String else { return false }
         return broker.owner(ofTab: t) == nil
     }
 

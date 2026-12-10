@@ -2205,3 +2205,10 @@ Tester pointed out that opening Chrome's control port in the pane lets plain pag
 - **Still open:** a name that only resolves to this Mac (nip.io style) is stopped for page loads and `goto`, but not for requests a page makes itself.
 - **Footer** now says the control port stays closed either way.
 - **Tests:** control-port test runs both switch states over nine spellings and four paths, plus a resolving name; suite 888, 0 failures, 4 skips.
+
+## 2026-12-10: Shared tabs (Settings › Browser (Chrome) › Shared tabs, on by default)
+- Oscar wanted bots to move across tabs and copy things between them, like Playwright's full experience. `BrowserBroker.sharedTabs`: when on, `CDPFilter` lets every bot see and use every tab in the app's Chrome (also ones opened by hand): list, attach, read, type, close, copy between tabs. Off: today's per-bot isolation. Takes effect on the next message of every connection; turning it off cuts sessions on other bots' tabs at once (and their events).
+- Still refused in both states: `Browser.close` and the other kill commands, whole-profile cookie reads and wipes, new browser contexts, crashing a tab; closing a pinned tab; the sign-in lock. Sign-ins are shared in both (one profile). Process-tree token check unchanged, so a bot still can't pose as another.
+- What it costs: any bot (or a page that tricks one) can read other bots' tabs and the pages you're signed in to. That is the request. The Browsers panel still lists only tabs bots opened.
+- Checked end to end (real Chrome + real Playwright bots + the real Swift filter, `workspace/browser-broker/e2e/t10.mjs`): shared: bot B sees A's tab, types into it, copies A's input into its own new tab, closes A's tab, `Browser.close` refused; isolated: B sees only its own tab, A's tab untouched.
+- Tests: 5 new in `CDPFilterTests` (shared sees/uses everything incl. user tabs, pinned and kill commands still refused, lock respected, existing pages used instead of a blank, turning it off takes tabs back at once, default off in the broker). The app default (on) is in `SharedBrowserHost.sharedTabs`. Not tested: the Settings toggle on screen.

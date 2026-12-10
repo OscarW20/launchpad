@@ -65,7 +65,7 @@ public final class ChatToolsServer {
         case "ping":
             return result([:])
         case "tools/list":
-            return result(["tools": Self.tools(simulator: config.simulator)])
+            return result(["tools": Self.tools(simulator: config.simulator, webPane: config.webPane)])
         case "tools/call":
             let name = params["name"] as? String ?? ""
             let args = params["arguments"] as? [String: Any] ?? [:]
@@ -74,6 +74,13 @@ public final class ChatToolsServer {
                     return result(["content": [["type": "text", "text": "The simulator isn't switched on for this bot."]], "isError": true])
                 }
                 let (content, isError) = simulator.call(args)
+                return result(["content": content, "isError": isError])
+            }
+            if name == WebPaneTool.name {
+                guard config.webPane, let dir = config.webPaneDir, let token = config.webPaneToken else {
+                    return result(["content": [["type": "text", "text": "The built-in browser isn't switched on for this bot."]], "isError": true])
+                }
+                let (content, isError) = WebPaneTool.call(args, dir: URL(fileURLWithPath: dir), token: token)
                 return result(["content": content, "isError": isError])
             }
             let (text, isError) = call(name, args)
@@ -312,11 +319,14 @@ public final class ChatToolsServer {
     // MARK: Tool list
 
     public static let toolNames = ["create_routine", "list_routines", "ask_user", "share_plan", "react", "send_gif",
-                                   "start_poll", "vote", "use_app", "done_with_app", "report_problem", SimulatorTool.name]
+                                   "start_poll", "vote", "use_app", "done_with_app", "report_problem", SimulatorTool.name, WebPaneTool.name]
 
     /// What a bot is offered: everything except the simulator unless it's switched on (see `ChatToolsRun.wantsSimulator`).
-    public static func tools(simulator: Bool) -> [[String: Any]] {
-        simulator ? allTools : allTools.filter { ($0["name"] as? String) != SimulatorTool.name }
+    public static func tools(simulator: Bool, webPane: Bool = false) -> [[String: Any]] {
+        allTools.filter {
+            let n = $0["name"] as? String
+            return (simulator || n != SimulatorTool.name) && (webPane || n != WebPaneTool.name)
+        }
     }
 
     public static var allTools: [[String: Any]] { tools }
@@ -383,6 +393,7 @@ public final class ChatToolsServer {
             ["name": "done_with_app", "description": "Let go of an app you claimed with use_app. Leave app out to let go of all of them.",
              "inputSchema": ["type": obj, "properties": ["app": ["type": s]]] as [String: Any]],
             SimulatorTool.schema,
+            WebPaneTool.schema,
         ]
     }
 }

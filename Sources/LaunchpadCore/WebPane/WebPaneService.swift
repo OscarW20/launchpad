@@ -1,0 +1,227 @@
+import Foundation
+
+/// What the app's built-in browser (a WKWebView pane) has to be able to do. The app implements it; `WebPaneService` is what bots reach.
+/// `readPage`, `click` and `type` run `WebPaneScripts` in the page's own content world.
+public protocol WebPaneHost: AnyObject, Sendable {
+    func openTab(url: URL) async throws -> String
+    func navigate(tab: String, to url: URL) async throws
+    func readPage(tab: String) async throws -> String
+    func click(tab: String, ref: String) async throws -> String
+    func type(tab: String, ref: String, text: String, submit: Bool) async throws -> String
+    func screenshot(tab: String) async throws -> Data
+    func closeTab(_ tab: String) async
+    func tabExists(_ tab: String) async -> Bool
+    func info(tab: String) async -> (title: String, url: String)
+}
+
+/// One call from a bot's `webpane` tool, as written to the bridge folder.
+public struct WebPaneRequest: Codable, Equatable, Sendable {
+    public var id: String
+    /// The run's token (`BrowserBroker.issueToken`): who is asking comes from this, never from a name the bot supplies.
+    public var token: String
+    public var action: String
+    public var tab: String?
+    public var url: String?
+    public var ref: String?
+    public var text: String?
+    public var submit: Bool?
+    public init(id: String = UUID().uuidString, token: String, action: String, tab: String? = nil, url: String? = nil,
+                ref: String? = nil, text: String? = nil, submit: Bool? = nil) {
+        self.id = id; self.token = token; self.action = action; self.tab = tab; self.url = url; self.ref = ref; self.text = text; self.submit = submit
+    }
+}
+
+public struct WebPaneResponse: Codable, Equatable, Sendable {
+    public var ok: Bool
+    public var text: String
+    public var png: Data?
+    public init(ok: Bool, text: String, png: Data? = nil) { self.ok = ok; self.text = text; self.png = png }
+}
+
+/// What a bot may do in the built-in browser, and the checks around it. The same ownership rules as the Chrome broker: a bot lists,
+/// drives and closes only tabs it opened; another bot's tab is refused as if it didn't exist; a locked browser or a pinned tab is
+/// respected. `broker` should be its own `BrowserBroker` (the pane's tabs aren't Chrome tabs, so Chrome's liveness checks mustn't see them).
+public final class WebPaneService: @unchecked Sendable {
+    public static let actions = ["tabs", "open", "goto", "read", "click", "type", "screenshot", "close"]
+    public static let maxTabsPerOwner = 8
+    public static let maxTypedCharacters = 4000
+    public static let maxURLLength = 2048
+    public static let foreignTab = "Not found: that tab isn't yours (or it's closed). Use `tabs` to see yours."
+
+    private let broker: BrowserBroker
+    private let host: WebPaneHost
+    private let ownerForToken: @Sendable (String) -> BrowserOwner?
+
+    public init(broker: BrowserBroker, host: WebPaneHost, ownerForToken: @escaping @Sendable (String) -> BrowserOwner?) {
+        self.broker = broker; self.host = host; self.ownerForToken = ownerForToken
+    }
+
+    /// Only web pages: no files, scripts, data pages, or the app's own browser-debugging port.
+    public static func checkURL(_ raw: String) -> (url: URL?, problem: String?) {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty, s.count <= maxURLLength else { return (nil, "Give a web address (https://…), up to \(maxURLLength) characters.") }
+        guard let u = URL(string: s), let scheme = u.scheme?.lowercased(), ["http", "https"].contains(scheme), let host = u.host, !host.isEmpty else {
+            return (nil, "Only http and https addresses can be opened.")
+        }
+        if let port = u.port, port == SharedBrowser.defaultPort, ["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"].contains(host.lowercased()) {
+            return (nil, "That address is the app's own browser-control port, which bots can't open.")
+        }
+        return (u, nil)
+    }
+
+    static func validRef(_ s: String?) -> String? {
+        guard let s, s.count <= 8, s.first == "e", s.dropFirst().allSatisfy(\.isNumber), s.count > 1 else { return nil }
+        return s
+    }
+
+    public func handle(_ r: WebPaneRequest) async -> WebPaneResponse {
+        guard let owner = ownerForToken(r.token) else { return .init(ok: false, text: "The browser isn't available to this run.") }
+        if broker.isLocked { return .init(ok: false, text: broker.lockMessage) }
+        guard Self.actions.contains(r.action) else { return .init(ok: false, text: "Unknown action. Use one of: \(Self.actions.joined(separator: ", ")).") }
+
+        if r.action == "tabs" {
+            var lines: [String] = []
+            for t in broker.tabs(of: owner) {
+                guard await host.tabExists(t.targetId) else { broker.forget(t.targetId); continue }
+                let i = await host.info(tab: t.targetId)
+                lines.append("\(t.targetId)\(t.pinned ? " (kept open for the user)" : ""): \(i.title.isEmpty ? "(untitled)" : i.title) — \(i.url)")
+            }
+            return .init(ok: true, text: lines.isEmpty ? "You have no tabs open. Use `open` with a url." : lines.joined(separator: "\n"))
+        }
+        if r.action == "open" {
+            let (url, problem) = Self.checkURL(r.url ?? "")
+            guard let url else { return .init(ok: false, text: problem ?? "Bad address.") }
+            guard broker.tabs(of: owner).count < Self.maxTabsPerOwner else {
+                return .init(ok: false, text: "You have \(Self.maxTabsPerOwner) tabs open. Close one first.")
+            }
+            do {
+                let id = try await host.openTab(url: url)
+                broker.claim(id, for: owner, title: "", url: url.absoluteString)
+                return .init(ok: true, text: "Opened tab \(id). Use `read` to see the page.")
+            } catch { return .init(ok: false, text: "Couldn't open it: \(error.localizedDescription)") }
+        }
+
+        // Everything else names one of the bot's own tabs.
+        guard let tab = r.tab, broker.isOwned(tab, by: owner) else { return .init(ok: false, text: Self.foreignTab) }
+        guard await host.tabExists(tab) else { broker.forget(tab); return .init(ok: false, text: Self.foreignTab) }
+        do {
+            switch r.action {
+            case "goto":
+                let (url, problem) = Self.checkURL(r.url ?? "")
+                guard let url else { return .init(ok: false, text: problem ?? "Bad address.") }
+                try await host.navigate(tab: tab, to: url)
+                return .init(ok: true, text: "Went to \(url.absoluteString). Use `read` to see the page.")
+            case "read":
+                let text = try await host.readPage(tab: tab)
+                let i = await host.info(tab: tab)
+                broker.update(tab, title: i.title, url: i.url)
+                return .init(ok: true, text: text)
+            case "click":
+                guard let ref = Self.validRef(r.ref) else { return .init(ok: false, text: "Give a ref from `read`, like e12.") }
+                let out = try await host.click(tab: tab, ref: ref)
+                return .init(ok: !out.hasPrefix("ERR"), text: out)
+            case "type":
+                guard let ref = Self.validRef(r.ref) else { return .init(ok: false, text: "Give a ref from `read`, like e12.") }
+                let text = r.text ?? ""
+                guard text.count <= Self.maxTypedCharacters else { return .init(ok: false, text: "Type at most \(Self.maxTypedCharacters) characters at a time.") }
+                let out = try await host.type(tab: tab, ref: ref, text: text, submit: r.submit ?? false)
+                return .init(ok: !out.hasPrefix("ERR"), text: out)
+            case "screenshot":
+                let png = try await host.screenshot(tab: tab)
+                return .init(ok: true, text: "Screenshot of tab \(tab).", png: png)
+            case "close":
+                if broker.isPinned(tab) { return .init(ok: false, text: CDPFilter.pinnedMessage) }
+                await host.closeTab(tab)
+                broker.forget(tab)
+                return .init(ok: true, text: "Closed tab \(tab).")
+            default:
+                return .init(ok: false, text: "Unknown action.")
+            }
+        } catch { return .init(ok: false, text: "That didn't work: \(error.localizedDescription)") }
+    }
+}
+
+/// The folder the `webpane` tool (in the bot's own process) and the app talk through: requests in, responses out, one file each.
+/// The app only trusts the token inside a request.
+public enum WebPaneIPC {
+    static func requestsDir(_ dir: URL) -> URL { dir.appendingPathComponent("requests", isDirectory: true) }
+    static func responsesDir(_ dir: URL) -> URL { dir.appendingPathComponent("responses", isDirectory: true) }
+
+    /// The tool's side: write the request, wait for the answer (up to `timeout` seconds), clean up.
+    public static func submit(_ request: WebPaneRequest, in dir: URL, timeout: TimeInterval = 90,
+                              fileManager fm: FileManager = .default, sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+                              now: () -> Date = Date.init) -> WebPaneResponse {
+        try? fm.createDirectory(at: requestsDir(dir), withIntermediateDirectories: true)
+        try? fm.createDirectory(at: responsesDir(dir), withIntermediateDirectories: true)
+        let name = request.id + ".json"
+        let reqURL = requestsDir(dir).appendingPathComponent(name), resURL = responsesDir(dir).appendingPathComponent(name)
+        guard let data = try? JSONCoding.lineEncoder().encode(request), (try? data.write(to: reqURL, options: .atomic)) != nil else {
+            return .init(ok: false, text: "Couldn't reach the app's browser.")
+        }
+        let deadline = now().addingTimeInterval(timeout)
+        while now() < deadline {
+            if let d = fm.contents(atPath: resURL.path), let res = try? JSONCoding.decoder().decode(WebPaneResponse.self, from: d) {
+                try? fm.removeItem(at: resURL); try? fm.removeItem(at: reqURL)
+                return res
+            }
+            sleep(0.2)
+        }
+        try? fm.removeItem(at: reqURL)
+        return .init(ok: false, text: "The app's browser didn't answer in time. Is the built-in browser switched on?")
+    }
+
+    /// The app's side: the requests waiting, oldest first. Requests older than `staleAfter` seconds are dropped.
+    public static func pending(in dir: URL, staleAfter: TimeInterval = 300, fileManager fm: FileManager = .default,
+                               now: Date = Date()) -> [WebPaneRequest] {
+        guard let names = try? fm.contentsOfDirectory(atPath: requestsDir(dir).path) else { return [] }
+        var out: [(Date, WebPaneRequest)] = []
+        for n in names where n.hasSuffix(".json") {
+            let url = requestsDir(dir).appendingPathComponent(n)
+            let when = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? now
+            if now.timeIntervalSince(when) > staleAfter { try? fm.removeItem(at: url); continue }
+            if fm.fileExists(atPath: responsesDir(dir).appendingPathComponent(n).path) { continue }
+            if let d = fm.contents(atPath: url.path), let r = try? JSONCoding.decoder().decode(WebPaneRequest.self, from: d) { out.append((when, r)) }
+        }
+        return out.sorted { $0.0 < $1.0 }.map(\.1)
+    }
+
+    public static func respond(to request: WebPaneRequest, with response: WebPaneResponse, in dir: URL, fileManager fm: FileManager = .default) {
+        try? fm.createDirectory(at: responsesDir(dir), withIntermediateDirectories: true)
+        if let d = try? JSONCoding.lineEncoder().encode(response) {
+            try? d.write(to: responsesDir(dir).appendingPathComponent(request.id + ".json"), options: .atomic)
+        }
+    }
+}
+
+/// The `webpane` tool as bots see it.
+public enum WebPaneTool {
+    public static let name = "webpane"
+
+    public static var schema: [String: Any] {
+        let s = "string"
+        return [
+            "name": name,
+            "description": "Use the browser built into Launchpad: your own tabs, which no other bot can see or touch. Actions: tabs (list yours), open (url → new tab), goto (tab, url), read (tab → the page as text; controls come with refs like [e3]), click (tab, ref), type (tab, ref, text; submit=true presses Enter), screenshot (tab), close (tab). Read again after the page changes, because refs go stale. Don't type passwords you were not given; if a sign-in needs the user, say so and leave the tab open.",
+            "inputSchema": ["type": "object", "properties": [
+                "action": ["type": s, "enum": WebPaneService.actions],
+                "tab": ["type": s, "description": "The tab id from open or tabs"],
+                "url": ["type": s, "description": "open/goto: an https:// address"],
+                "ref": ["type": s, "description": "click/type: a ref from read, like e12"],
+                "text": ["type": s, "description": "type: the text"],
+                "submit": ["type": "boolean", "description": "type: press Enter afterwards"],
+            ] as [String: Any], "required": ["action"]] as [String: Any],
+        ]
+    }
+
+    /// MCP content items and whether it's an error. Runs in the bot's own tool process.
+    public static func call(_ args: [String: Any], dir: URL, token: String, timeout: TimeInterval = 90,
+                            sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) -> (content: [[String: Any]], isError: Bool) {
+        func str(_ k: String) -> String? { (args[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        let req = WebPaneRequest(token: token, action: (args["action"] as? String ?? "").lowercased(), tab: str("tab"), url: str("url"),
+                                 ref: str("ref"), text: args["text"] as? String, submit: args["submit"] as? Bool)
+        let res = WebPaneIPC.submit(req, in: dir, timeout: timeout, sleep: sleep)
+        var content: [[String: Any]] = [["type": "text", "text": res.text]]
+        if let png = res.png { content.append(["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"]) }
+        return (content, !res.ok)
+    }
+}

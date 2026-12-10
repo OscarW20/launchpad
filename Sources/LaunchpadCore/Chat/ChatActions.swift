@@ -88,11 +88,17 @@ public struct ChatToolsConfig: Equatable, Sendable {
     public var routineTarget: String?
     /// Whether this bot gets the iPhone `simulator` tool. Its schema is sent on every turn, so only bots that test apps get it.
     public var simulator: Bool
+    /// The built-in browser (`webpane` tool): the bridge folder and this run's token. Both set = the tool is offered; off by default.
+    public var webPaneDir: String?
+    public var webPaneToken: String?
+    public var webPane: Bool { !(webPaneDir ?? "").isEmpty && !(webPaneToken ?? "").isEmpty }
 
     public init(actionsFile: String? = nil, planAnswerFile: String? = nil, planWait: Int = 0, claimsFile: String? = nil,
                 botName: String = "A bot", botId: String? = nil, routinesFile: String? = nil, routineTarget: String? = nil,
-                simulator: Bool = false) {
+                simulator: Bool = false, webPaneDir: String? = nil, webPaneToken: String? = nil) {
         self.simulator = simulator
+        self.webPaneDir = webPaneDir
+        self.webPaneToken = webPaneToken
         self.actionsFile = actionsFile
         self.planAnswerFile = planAnswerFile
         self.planWait = planWait
@@ -108,6 +114,7 @@ public struct ChatToolsConfig: Equatable, Sendable {
         ("--actions", "LP_ACTIONS_FILE"), ("--plan-answer", "LP_PLAN_ANSWER_FILE"), ("--plan-wait", "LP_PLAN_WAIT"),
         ("--claims", "LP_CLAIMS_FILE"), ("--bot-name", "LP_BOT_NAME"), ("--bot-id", "LP_BOT_ID"),
         ("--routines", "LP_ROUTINES_FILE"), ("--routine-target", "LP_ROUTINE_TARGET"), ("--simulator", "LP_SIMULATOR"),
+        ("--webpane-dir", "LP_WEBPANE_DIR"), ("--webpane-token", "LP_WEBPANE_TOKEN"),
     ]
 
     /// Flags win over the environment.
@@ -129,7 +136,8 @@ public struct ChatToolsConfig: Equatable, Sendable {
                                planWait: max(0, Int(values["--plan-wait"] ?? "") ?? 0), claimsFile: values["--claims"],
                                botName: values["--bot-name"] ?? "A bot", botId: values["--bot-id"],
                                routinesFile: values["--routines"], routineTarget: values["--routine-target"],
-                               simulator: ["1", "true", "yes"].contains((values["--simulator"] ?? "").lowercased()))
+                               simulator: ["1", "true", "yes"].contains((values["--simulator"] ?? "").lowercased()),
+                               webPaneDir: values["--webpane-dir"], webPaneToken: values["--webpane-token"])
     }
 
     public var arguments: [String] {
@@ -144,6 +152,8 @@ public struct ChatToolsConfig: Equatable, Sendable {
         add("--routines", routinesFile)
         add("--routine-target", routineTarget)
         if simulator { out += ["--simulator", "1"] }
+        add("--webpane-dir", webPaneDir)
+        add("--webpane-token", webPaneToken)
         return out
     }
 }

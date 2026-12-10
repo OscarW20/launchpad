@@ -19,11 +19,27 @@ final class WebPaneUnrestrictedTests: XCTestCase {
         XCTAssertNotNil(fine.url)
     }
 
-    func testOnAllowsLocalFilesDataScriptsAndTheControlPort() async {
+    func testOnAllowsLocalFilesDataAndScripts() async {
         for raw in ["file:///etc/hosts", "file:///Users/someone/.ssh/id_ed25519", "data:text/html,<h1>Hi</h1>", "javascript:document.title",
-                    "about:blank", "http://127.0.0.1:\(port)/json", "http://127.1:\(port)/json/version", "http://[::1]:\(port)/", "http://localhost:\(port)/"] {
+                    "about:blank", "http://127.0.0.1:3000/", "http://localhost:5173/"] {
             let r = await WebPaneService.checkURLResolved(raw, unrestricted: true)
             XCTAssertNotNil(r.url, "\(raw): \(r.problem ?? "")")
+        }
+    }
+
+    /// With the switch on a bot could otherwise list, close and raise every other bot's Chrome tabs (and the pinned ones) with plain
+    /// page loads of Chrome's control port, which undoes tab ownership. So the port stays closed in both states.
+    func testTheControlPortStaysClosedWhateverTheSwitchSays() async {
+        for unrestricted in [false, true] {
+            for host in ["127.0.0.1", "127.1", "0x7f000001", "2130706433", "0177.0.0.1", "0.0.0.0", "[::1]", "[::ffff:127.0.0.1]", "localhost"] {
+                for path in ["/json", "/json/list", "/json/close/ABC", "/json/activate/ABC"] {
+                    let r = await WebPaneService.checkURLResolved("http://\(host):\(port)\(path)", unrestricted: unrestricted)
+                    XCTAssertNil(r.url, "unrestricted=\(unrestricted) \(host)\(path)")
+                }
+            }
+            let name = await WebPaneService.checkURLResolved("http://127.0.0.1.nip.io:\(port)/json/list", unrestricted: unrestricted,
+                                                           resolve: { _ in ["127.0.0.1"] })
+            XCTAssertNil(name.url, "a name that points at this Mac is refused too (unrestricted=\(unrestricted))")
         }
     }
 
@@ -73,8 +89,10 @@ final class WebPaneUnrestrictedTests: XCTestCase {
         flag.value = true
         let allowed = await s.handle(WebPaneRequest(token: mine, action: "open", url: "file:///etc/hosts"))
         XCTAssertTrue(allowed.ok, allowed.text)
-        let control = await s.handle(WebPaneRequest(token: mine, action: "goto", tab: "wk-1", url: "http://127.0.0.1:\(port)/json"))
-        XCTAssertTrue(control.ok, "on: the control port opens: \(control.text)")
+        let control = await s.handle(WebPaneRequest(token: mine, action: "goto", tab: "wk-1", url: "http://127.0.0.1:\(port)/json/list"))
+        XCTAssertFalse(control.ok, "on: the control port is still refused")
+        let dev = await s.handle(WebPaneRequest(token: mine, action: "goto", tab: "wk-1", url: "http://localhost:3000/"))
+        XCTAssertTrue(dev.ok, "on: other local ports are fine: \(dev.text)")
 
         // Ownership doesn't depend on the switch: another bot still can't touch this tab.
         let foreign = await s.handle(WebPaneRequest(token: theirs, action: "goto", tab: "wk-1", url: "https://example.com"))
@@ -82,7 +100,7 @@ final class WebPaneUnrestrictedTests: XCTestCase {
         XCTAssertEqual(foreign.text, WebPaneService.foreignTab)
 
         flag.value = false
-        let again = await s.handle(WebPaneRequest(token: mine, action: "goto", tab: "wk-1", url: "http://127.0.0.1:\(port)/json"))
+        let again = await s.handle(WebPaneRequest(token: mine, action: "goto", tab: "wk-1", url: "file:///etc/hosts"))
         XCTAssertFalse(again.ok, "switching it off applies at once")
     }
 

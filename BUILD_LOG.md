@@ -2196,3 +2196,12 @@ Oscar asked for the built-in browser's limits to be opened up. One switch, Setti
 - **Not switchable:** each bot's tabs stay its own, and the lock and pinned-tab rules apply, either way. The switch is read on every request, so flipping it applies at once.
 - **Footer says** bots can then open files on this Mac and Chrome's control port and upload any file, so a page that tricks a bot could read key and password files or reach signed-in Chrome.
 - **Tests:** 7 new in `WebPaneUnrestrictedTests` (both states, live flip through the service, upload, ownership unaffected); suite 887, 0 failures, 4 skips. Not tried through a live bot turn (file: and javascript: loading in the pane especially).
+
+## Control port stays closed with the Unrestricted switch on (Frontend, 2026-12-10)
+
+Tester pointed out that opening Chrome's control port in the pane lets plain page loads list, close and raise every Chrome tab (`/json/list`, `/json/close/<id>`, `/json/activate/<id>` need no WebSocket), which undoes tab ownership and pinned tabs. I'd said the switch didn't expose other tabs; that was wrong. The earlier instruction also said tab ownership must hold either way, so the port is now closed in both states.
+- **Address check:** `checkURL`/`checkURLResolved` refuse the port by destination whether the switch is on or off (file:, data:, javascript: and uploads still follow the switch). The navigation policy does too.
+- **Page requests:** a content rule list blocks fetch, images, forms and frames to the port (127.x, decimal/hex/short forms, localhost, 0.0.0.0, [::1]) in every pane tab. Checked in a real WKWebView first: with no rule, a no-cors fetch from a page reached a server on 9333 in four spellings including 127.1 and the decimal form; with the rules none did (`workspace/browser-spike/wk-control-port-rules-check.swift`). WebKit rules don't allow `|`, so there's one rule per form.
+- **Still open:** a name that only resolves to this Mac (nip.io style) is stopped for page loads and `goto`, but not for requests a page makes itself.
+- **Footer** now says the control port stays closed either way.
+- **Tests:** control-port test runs both switch states over nine spellings and four paths, plus a resolving name; suite 888, 0 failures, 4 skips.

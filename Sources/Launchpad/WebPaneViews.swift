@@ -4,8 +4,8 @@ import WebKit
 import LaunchpadCore
 
 /// The Settings switch "Unrestricted built-in browser" (on by default). On: bots can open file:, data: and javascript: addresses and
-/// the app's browser-control port, and upload any file. Off: only web pages, no control port, and the upload blocklist and size cap.
-/// A bot's tabs stay its own either way.
+/// upload any file. Off: only web pages, the upload blocklist and the size cap. Either way the app's browser-control port stays closed
+/// and a bot's tabs stay its own.
 enum WebPaneAccess {
     static var unrestricted: Bool {
         get { UserDefaults.standard.object(forKey: "webPaneUnrestricted") as? Bool ?? true }
@@ -21,9 +21,11 @@ final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDele
     private var observers: [NSKeyValueObservation] = []
     var onChange: (() -> Void)?
 
-    init(id: String, dataStore: WKWebsiteDataStore) {
+    init(id: String, dataStore: WKWebsiteDataStore, rules: WKContentRuleList? = nil) {
         self.id = id
         let config = WKWebViewConfiguration()
+        // Page scripts can't reach the app's browser-control port either (see `WebPaneCenter.ensureRules`).
+        if let rules { config.userContentController.add(rules) }
         // The default store is saved on disk, so sign-ins survive a restart (and are shared by every tab).
         config.websiteDataStore = dataStore
         webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
@@ -134,7 +136,7 @@ final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDele
     /// Redirects and links go through the same address check as `goto`: nothing may reach the app's browser-control port, however it's
     /// spelled or named. Only an address using that port is looked up.
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
-        guard !WebPaneAccess.unrestricted, let url = navigationAction.request.url, url.port == SharedBrowser.defaultPort else { return .allow }
+        guard let url = navigationAction.request.url, url.port == SharedBrowser.defaultPort else { return .allow }
         if await WebPaneService.checkURLResolved(url.absoluteString).url == nil {
             loadFailure = "that address is the app's own browser-control port, which bots can't open."
             return .cancel
@@ -255,6 +257,7 @@ final class WebPaneCenter {
     func issue(owner: BrowserOwner, paths: LaunchpadPaths) -> (dir: String, token: String)? {
         guard enabled else { return nil }
         configure(paths: paths)
+        Task { await ensureRules() }
         guard let dir else { return nil }
         try? FileManager.default.createDirectory(at: dir.appendingPathComponent("requests", isDirectory: true), withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: dir.appendingPathComponent("responses", isDirectory: true), withIntermediateDirectories: true)
@@ -299,8 +302,23 @@ final class WebPaneCenter {
 
     func tab(_ id: String) -> WebTab? { tabs.first { $0.id == id } }
 
+    /// Blocks every request a page makes (fetch, images, forms, frames) to the app's browser-control port, however a local address is
+    /// written (127.x, decimal and hex forms are normalised before matching, localhost, 0.0.0.0, [::1]). Without it a page's own script
+    /// could fire plain requests at Chrome's close and activate addresses and take other bots' tabs down; reading the answer is blocked
+    /// by the browser, but a request needs no answer. A name that merely resolves to this Mac (nip.io style) isn't matched here; page
+    /// loads of those are caught by the address check instead.
+    private(set) static var rules: WKContentRuleList?
+    func ensureRules() async {
+        guard Self.rules == nil else { return }
+        func rule(_ filter: String) -> String { "{\"trigger\":{\"url-filter\":\"" + filter + "\"},\"action\":{\"type\":\"block\"}}" }
+        let port = SharedBrowser.defaultPort
+        let filters = [#"^https?://127\\.[0-9.]+:\#(port)"#, #"^https?://localhost:\#(port)"#, #"^https?://0\\.0\\.0\\.0:\#(port)"#, #"^https?://\\[::1?\\]:\#(port)"#]
+        let json = "[" + filters.map(rule).joined(separator: ",") + "]"
+        Self.rules = try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "launchpad-no-control-port", encodedContentRuleList: json)
+    }
+
     func openTab(url: URL?) -> WebTab {
-        let tab = WebTab(id: "wk-" + UUID().uuidString.lowercased(), dataStore: .default())
+        let tab = WebTab(id: "wk-" + UUID().uuidString.lowercased(), dataStore: .default(), rules: Self.rules)
         tab.onChange = { [weak self] in self?.revision += 1 }
         tabs.append(tab)
         selected = tab.id
@@ -351,6 +369,7 @@ enum WebPaneError: LocalizedError {
 /// The bridge between `WebPaneService` (which runs anywhere) and the main-actor center.
 final class WebPaneHostAdapter: WebPaneHost, @unchecked Sendable {
     func openTab(url: URL) async throws -> String {
+        await WebPaneCenter.shared.ensureRules()
         let tab = await WebPaneCenter.shared.openTab(url: url)
         await tab.settle()
         // A tab that couldn't load its first page is closed again, so a failed `open` doesn't leave an orphan nobody owns.
@@ -529,7 +548,7 @@ struct WebPaneSettingsSection: View {
         } header: {
             Text("Browser (experimental)")
         } footer: {
-            Text("A browser inside Launchpad that bots can drive through the Browser button, without Chrome. Each bot sees and drives only its own tabs, and sign-ins you do in it are kept between launches. It's a different engine from Chrome (Safari's), so some sites may behave differently. Off by default; the Chrome-based Browser app is unchanged.\n\nUnrestricted: bots can open files on this Mac (file: addresses) and Chrome's control port, and upload any file, so a page that tricks a bot could read your key and password files or reach your signed-in Chrome; switch it off to limit bots to web pages and a safer upload list.")
+            Text("A browser inside Launchpad that bots can drive through the Browser button, without Chrome. Each bot sees and drives only its own tabs, and sign-ins you do in it are kept between launches. It's a different engine from Chrome (Safari's), so some sites may behave differently. Off by default; the Chrome-based Browser app is unchanged.\n\nUnrestricted: bots can open files on this Mac (file: addresses) and upload any file, so a page that tricks a bot could read your key and password files. Chrome's control port stays closed either way. Switch this off to limit bots to web pages and a safer upload list.")
         }
     }
 }

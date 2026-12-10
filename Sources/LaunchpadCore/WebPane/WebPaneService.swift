@@ -95,8 +95,8 @@ public final class WebPaneService: @unchecked Sendable {
     private let broker: BrowserBroker
     private let host: WebPaneHost
     private let authorize: @Sendable (WebPaneRequest) -> BrowserOwner?
-    /// The Settings switch "Unrestricted built-in browser": when on, file:, data: and javascript: addresses, the app's browser-control
-    /// port and any upload file are allowed. Read on every request, so flipping it applies at once. Tab ownership never depends on it.
+    /// The Settings switch "Unrestricted built-in browser": when on, file:, data: and javascript: addresses and any upload file are
+    /// allowed. The app's browser-control port is never allowed. Read on every request, so flipping it applies at once. Tab ownership never depends on it.
     private let unrestricted: @Sendable () -> Bool
 
     /// `authorize`: who is asking, from the request (nil = refused). Use `processTreeAuthorizer` in the app.
@@ -120,8 +120,8 @@ public final class WebPaneService: @unchecked Sendable {
     }
 
     /// Only web pages: no files, scripts, data pages, or the app's own browser-debugging port.
-    /// With `unrestricted`, file:, data:, javascript: and about: addresses are fine too (and long ones, for data: pages), and so is the
-    /// browser-control port.
+    /// With `unrestricted`, file:, data:, javascript: and about: addresses are fine too (and long ones, for data: pages). The
+    /// browser-control port is refused either way.
     public static func checkURL(_ raw: String, unrestricted: Bool = false) -> (url: URL?, problem: String?) {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let limit = unrestricted ? maxUnrestrictedURLLength : maxURLLength
@@ -131,7 +131,9 @@ public final class WebPaneService: @unchecked Sendable {
                   let scheme = u.scheme?.lowercased(), ["http", "https", "file", "data", "javascript", "about"].contains(scheme) else {
                 return (nil, "That isn't an address a browser can open (http, https, file, data, javascript or about).")
             }
-            return (u, nil)
+            // Web addresses still get the normal checks below, so the browser-control port stays closed. (It would let a page list,
+            // close and raise every other bot's tabs, and your pinned ones, with plain page loads.)
+            if !["http", "https"].contains(scheme) { return (u, nil) }
         }
         guard let u = URL(string: s), let scheme = u.scheme?.lowercased(), ["http", "https"].contains(scheme), let host = u.host, !host.isEmpty else {
             return (nil, "Only http and https addresses can be opened.")
@@ -223,7 +225,6 @@ public final class WebPaneService: @unchecked Sendable {
     public static func checkURLResolved(_ raw: String, unrestricted: Bool = false,
                                         resolve: @escaping @Sendable (String) -> [String] = WebPaneService.resolveAddresses) async -> (url: URL?, problem: String?) {
         let first = checkURL(raw, unrestricted: unrestricted)
-        if unrestricted { return first }
         guard let url = first.url else { return first }
         guard url.port == SharedBrowser.defaultPort, let host = url.host else { return first }
         var addresses: [String] = []

@@ -1,0 +1,197 @@
+import Foundation
+
+/// The rules one bot's connection to Chrome's DevTools protocol (CDP) goes through, so it only ever sees and drives the tabs it owns.
+///
+/// A proxy in the app sits between a bot's Playwright and Chrome and feeds every message through this, one filter per connection.
+/// It is pure message rewriting (no sockets), so it's tested here with captured CDP messages. `BrowserBroker` holds who owns what.
+///
+/// What it enforces:
+/// - Tabs the bot doesn't own never appear (`Target.getTargets`, `targetCreated`, `attachedToTarget`, …) and are detached from
+///   its session; attaching to, closing, activating or reading one by id is refused as if it didn't exist.
+/// - Anything under a session the bot never attached is refused or dropped.
+/// - A tab the bot opens, or a popup an owned tab opens, becomes the bot's.
+/// - The bot can't close Chrome or its contexts (`Browser.close`, `Target.disposeBrowserContext`).
+/// - Browser-wide events (downloads) only reach the bot that caused them.
+/// - While you've locked the browser, every command is refused with a plain message.
+/// - A new owner starts with a blank tab of its own (Playwright waits for a first page before it will work).
+public struct CDPFilter {
+    public struct Output {
+        public var toClient: [[String: Any]] = []
+        public var toChrome: [[String: Any]] = []
+        public init() {}
+    }
+
+    public static let foreignTabMessage = "Not found: that tab belongs to another bot."
+    public static let refusedMessage = "Not allowed: the browser belongs to Launchpad, and bots can't close it or its windows."
+
+    /// Commands that name a tab and are refused for one the bot doesn't own.
+    static let tabCommands: Set<String> = ["Target.attachToTarget", "Target.closeTarget", "Target.activateTarget", "Target.getTargetInfo",
+                                           "Target.exposeDevToolsProtocol", "Target.sendMessageToTarget", "Target.autoAttachRelated"]
+    /// Commands a bot never gets, because they'd take Chrome or other bots' contexts down.
+    static let refused: Set<String> = ["Browser.close", "Browser.crash", "Browser.crashGpuProcess", "Target.disposeBrowserContext"]
+
+    public let owner: BrowserOwner
+    private let broker: BrowserBroker
+    private var pending: [Int: (method: String, targetId: String?)] = [:]
+    private var sessions: [String: String] = [:]          // session id -> tab it belongs to (children share their parent's)
+    private var internalIds: Set<Int> = []
+    private var nextInternal = 900_000
+    private var initId: Int?
+    private var ready = false
+    private var held: [[String: Any]] = []
+    private var downloads: Set<String> = []
+
+    public init(owner: BrowserOwner, broker: BrowserBroker) {
+        self.owner = owner
+        self.broker = broker
+    }
+
+    /// Call once when the bot connects.
+    public mutating func start() -> Output {
+        var out = Output()
+        if !broker.tabs(of: owner).isEmpty { ready = true; return out }
+        let id = takeInternal()
+        initId = id
+        out.toChrome.append(["id": id, "method": "Target.createTarget", "params": ["url": "about:blank"]])
+        return out
+    }
+
+    // MARK: Bot → Chrome
+
+    public mutating func fromClient(_ m: [String: Any]) -> Output {
+        var out = Output()
+        let id = m["id"] as? Int
+        let method = m["method"] as? String ?? ""
+        let sessionId = m["sessionId"] as? String
+        func reply(_ text: String) {
+            guard let id else { return }
+            var r: [String: Any] = ["id": id, "error": ["code": -32000, "message": text]]
+            if let sessionId { r["sessionId"] = sessionId }
+            out.toClient.append(r)
+        }
+        if broker.isLocked { reply(broker.lockMessage); return out }
+        if !ready { held.append(m); return out }
+        if let sessionId, sessions[sessionId] == nil { reply(CDPFilter.foreignTabMessage); return out }
+        if Self.refused.contains(method) { reply(Self.refusedMessage); return out }
+        let params = m["params"] as? [String: Any] ?? [:]
+        let targetId = params["targetId"] as? String
+        if Self.tabCommands.contains(method), let targetId, !broker.isOwned(targetId, by: owner) {
+            reply(Self.foreignTabMessage); return out
+        }
+        if method == "Target.detachFromTarget", let s = params["sessionId"] as? String, sessions[s] == nil {
+            reply(Self.foreignTabMessage); return out
+        }
+        if let id { pending[id] = (method, targetId) }
+        out.toChrome.append(m)
+        return out
+    }
+
+    // MARK: Chrome → bot
+
+    public mutating func fromChrome(_ m: [String: Any]) -> Output {
+        var out = Output()
+        if let id = m["id"] as? Int {
+            if internalIds.remove(id) != nil {
+                if id == initId {
+                    initId = nil
+                    if let t = (m["result"] as? [String: Any])?["targetId"] as? String { broker.claim(t, for: owner) }
+                    ready = true
+                    let queued = held; held = []
+                    for q in queued {
+                        let o = fromClient(q)
+                        out.toClient += o.toClient; out.toChrome += o.toChrome
+                    }
+                }
+                return out
+            }
+            let request = pending.removeValue(forKey: id)
+            var m = m
+            if let sid = m["sessionId"] as? String, sessions[sid] == nil { return out }
+            if var result = m["result"] as? [String: Any] {
+                switch request?.method {
+                case "Target.createTarget":
+                    if let t = result["targetId"] as? String { broker.claim(t, for: owner) }
+                case "Target.attachToTarget":
+                    if let s = result["sessionId"] as? String, let t = request?.targetId { sessions[s] = t }
+                case "Target.getTargets":
+                    if let infos = result["targetInfos"] as? [[String: Any]] {
+                        result["targetInfos"] = infos.filter { ($0["targetId"] as? String).map { broker.isOwned($0, by: owner) } ?? false }
+                        m["result"] = result
+                    }
+                case "Target.closeTarget":
+                    if let t = request?.targetId { broker.forget(t) }
+                default: break
+                }
+            }
+            out.toClient.append(m)
+            return out
+        }
+
+        let method = m["method"] as? String ?? ""
+        let params = m["params"] as? [String: Any] ?? [:]
+        let parentSession = m["sessionId"] as? String
+
+        switch method {
+        case "Target.targetCreated", "Target.targetInfoChanged":
+            guard let info = params["targetInfo"] as? [String: Any], let t = info["targetId"] as? String else { return out }
+            adoptPopup(info)
+            guard broker.isOwned(t, by: owner) else { return out }
+            broker.update(t, title: info["title"] as? String ?? "", url: info["url"] as? String ?? "")
+            out.toClient.append(m)
+        case "Target.targetDestroyed":
+            guard let t = params["targetId"] as? String, broker.isOwned(t, by: owner) else { return out }
+            broker.forget(t)
+            out.toClient.append(m)
+        case "Target.attachedToTarget":
+            guard let info = params["targetInfo"] as? [String: Any], let t = info["targetId"] as? String,
+                  let s = params["sessionId"] as? String else { return out }
+            if let parentSession {
+                // A frame or worker of a tab the bot attached: it belongs with its parent.
+                guard let tab = sessions[parentSession] else { return out }
+                sessions[s] = tab
+                out.toClient.append(m)
+                return out
+            }
+            adoptPopup(info)
+            if broker.isOwned(t, by: owner) {
+                sessions[s] = t
+                out.toClient.append(m)
+            } else {
+                let id = takeInternal()
+                out.toChrome.append(["id": id, "method": "Target.detachFromTarget", "params": ["sessionId": s]])
+            }
+        case "Target.detachedFromTarget":
+            guard let s = params["sessionId"] as? String, sessions.removeValue(forKey: s) != nil else { return out }
+            out.toClient.append(m)
+        case "Browser.downloadWillBegin":
+            // The download's frame id is its tab's target id.
+            guard let frame = params["frameId"] as? String, broker.isOwned(frame, by: owner) else { return out }
+            if let g = params["guid"] as? String { downloads.insert(g) }
+            out.toClient.append(m)
+        case "Browser.downloadProgress":
+            guard let g = params["guid"] as? String, downloads.contains(g) else { return out }
+            if let state = params["state"] as? String, state != "inProgress" { downloads.remove(g) }
+            out.toClient.append(m)
+        default:
+            if let parentSession {
+                if sessions[parentSession] != nil { out.toClient.append(m) }
+            }
+            // Other browser-wide events aren't passed on: they could describe other bots' tabs.
+        }
+        return out
+    }
+
+    /// A page opened by a tab this bot owns (window.open, target=_blank) is this bot's too.
+    private func adoptPopup(_ info: [String: Any]) {
+        guard let t = info["targetId"] as? String, info["type"] as? String == "page",
+              let opener = info["openerId"] as? String, broker.isOwned(opener, by: owner),
+              broker.owner(ofTab: t) == nil else { return }
+        broker.claim(t, for: owner, title: info["title"] as? String ?? "", url: info["url"] as? String ?? "")
+    }
+
+    private mutating func takeInternal() -> Int {
+        nextInternal += 1
+        internalIds.insert(nextInternal)
+        return nextInternal
+    }
+}

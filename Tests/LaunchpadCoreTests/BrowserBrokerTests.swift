@@ -1,0 +1,214 @@
+import XCTest
+@testable import LaunchpadCore
+
+final class BrowserBrokerTests: XCTestCase {
+    let a = BrowserOwner(botId: "tester", scope: "g1")
+    let b = BrowserOwner(botId: "frontend", scope: "g1")
+
+    func testATabBelongsToItsFirstOwnerOnly() {
+        let broker = BrowserBroker()
+        XCTAssertTrue(broker.claim("T1", for: a))
+        XCTAssertFalse(broker.claim("T1", for: b), "a claimed tab can't be taken")
+        XCTAssertTrue(broker.isOwned("T1", by: a)); XCTAssertFalse(broker.isOwned("T1", by: b))
+        XCTAssertEqual(broker.tabs(of: a).map(\.targetId), ["T1"]); XCTAssertTrue(broker.tabs(of: b).isEmpty)
+    }
+
+    func testTheSameBotOnTwoProjectsHasTwoTabSets() {
+        let broker = BrowserBroker()
+        let p1 = BrowserOwner(botId: "tester", scope: "projA"), p2 = BrowserOwner(botId: "tester", scope: "projB")
+        broker.claim("T1", for: p1)
+        XCTAssertFalse(broker.isOwned("T1", by: p2))
+        XCTAssertNotEqual(p1.id, p2.id)
+    }
+
+    func testTokensAreSecretPerRunAndEndWithTheRun() {
+        let broker = BrowserBroker()
+        let t1 = broker.issueToken(for: a), t2 = broker.issueToken(for: a)
+        XCTAssertNotEqual(t1, t2); XCTAssertGreaterThan(t1.count, 30)
+        XCTAssertEqual(broker.owner(forToken: t1), a)
+        XCTAssertNil(broker.owner(forToken: a.id), "an owner name is not a token")
+        broker.revoke(token: t1)
+        XCTAssertNil(broker.owner(forToken: t1)); XCTAssertEqual(broker.owner(forToken: t2), a)
+        broker.claim("T1", for: a)
+        XCTAssertTrue(broker.isOwned("T1", by: a), "tabs outlive the run")
+    }
+
+    func testOwnershipSurvivesAnAppRestartAndReconcileDropsDeadTabs() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("tabs-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let first = BrowserBroker(file: file)
+        first.claim("T1", for: a, title: "x", url: "https://x"); first.claim("T2", for: b)
+        let second = BrowserBroker(file: file)
+        XCTAssertTrue(second.isOwned("T1", by: a)); XCTAssertTrue(second.isOwned("T2", by: b))
+        XCTAssertEqual(second.tabs(of: a).first?.title, "x")
+        let gone = second.reconcile(liveTargets: ["T1"])
+        XCTAssertEqual(gone.map(\.targetId), ["T2"])
+        XCTAssertNil(BrowserBroker(file: file).owner(ofTab: "T2"), "the drop is saved")
+    }
+
+    func testReleaseHidesATabFromEveryBot() {
+        let broker = BrowserBroker()
+        broker.claim("T1", for: a); broker.forget("T1")
+        XCTAssertNil(broker.owner(ofTab: "T1"))
+    }
+
+    func testSignInLock() {
+        let broker = BrowserBroker()
+        XCTAssertFalse(broker.isLocked)
+        broker.lockBrowser(); XCTAssertTrue(broker.isLocked); XCTAssertTrue(broker.lockMessage.contains("signing in"))
+        broker.unlockBrowser(); XCTAssertFalse(broker.isLocked)
+    }
+}
+
+final class CDPFilterTests: XCTestCase {
+    let a = BrowserOwner(botId: "tester", scope: "g1")
+    let b = BrowserOwner(botId: "frontend", scope: "g1")
+
+    func info(_ id: String, type: String = "page", opener: String? = nil, title: String = "") -> [String: Any] {
+        var i: [String: Any] = ["targetId": id, "type": type, "title": title, "url": "about:blank"]
+        if let opener { i["openerId"] = opener }
+        return i
+    }
+    func attached(_ id: String, session: String, parent: String? = nil, type: String = "page") -> [String: Any] {
+        var m: [String: Any] = ["method": "Target.attachedToTarget", "params": ["sessionId": session, "targetInfo": info(id, type: type)]]
+        if let parent { m["sessionId"] = parent }
+        return m
+    }
+
+    /// A connection that has finished its start-up (a first tab T_A was created and attached).
+    func connected(_ owner: BrowserOwner, _ broker: BrowserBroker, tab: String, session: String) -> CDPFilter {
+        var f = CDPFilter(owner: owner, broker: broker)
+        let start = f.start()
+        let id = start.toChrome[0]["id"] as! Int
+        _ = f.fromChrome(["id": id, "result": ["targetId": tab]])
+        _ = f.fromChrome(attached(tab, session: session))
+        return f
+    }
+
+    func testANewOwnerGetsABlankTabAndItsFirstMessagesWait() {
+        let broker = BrowserBroker()
+        var f = CDPFilter(owner: a, broker: broker)
+        let start = f.start()
+        XCTAssertEqual(start.toChrome.first?["method"] as? String, "Target.createTarget")
+        XCTAssertTrue(f.fromClient(["id": 1, "method": "Browser.getVersion"]).toChrome.isEmpty, "held until the first tab exists")
+        let id = start.toChrome[0]["id"] as! Int
+        let ready = f.fromChrome(["id": id, "result": ["targetId": "T_A"]])
+        XCTAssertEqual(ready.toChrome.first?["method"] as? String, "Browser.getVersion")
+        XCTAssertTrue(ready.toClient.isEmpty, "Playwright never sees the internal reply")
+        XCTAssertTrue(broker.isOwned("T_A", by: a))
+    }
+
+    func testAnOwnerThatStillHasTabsDoesNotGetAnother() {
+        let broker = BrowserBroker(); broker.claim("T1", for: a)
+        var f = CDPFilter(owner: a, broker: broker)
+        XCTAssertTrue(f.start().toChrome.isEmpty)
+        XCTAssertEqual(f.fromClient(["id": 1, "method": "Browser.getVersion"]).toChrome.count, 1)
+    }
+
+    func testOtherBotsTabsAreHiddenAndDetached() {
+        let broker = BrowserBroker(); broker.claim("T_B", for: b)
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        let o = f.fromChrome(attached("T_B", session: "SB"))
+        XCTAssertTrue(o.toClient.isEmpty)
+        XCTAssertEqual(o.toChrome.first?["method"] as? String, "Target.detachFromTarget")
+        let detachId = o.toChrome[0]["id"] as! Int
+        XCTAssertTrue(f.fromChrome(["id": detachId, "result": [String: Any]()]).toClient.isEmpty, "the reply to our own detach is swallowed")
+        XCTAssertTrue(f.fromChrome(["method": "Target.targetCreated", "params": ["targetInfo": info("T_B")]]).toClient.isEmpty)
+        XCTAssertTrue(f.fromChrome(["method": "Page.loadEventFired", "sessionId": "SB", "params": [String: Any]()]).toClient.isEmpty)
+    }
+
+    func testGetTargetsListsOnlyOwnTabs() {
+        let broker = BrowserBroker(); broker.claim("T_B", for: b)
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        _ = f.fromClient(["id": 5, "method": "Target.getTargets"])
+        let r = f.fromChrome(["id": 5, "result": ["targetInfos": [info("T_A"), info("T_B"), info("T_X")]]])
+        let ids = ((r.toClient[0]["result"] as! [String: Any])["targetInfos"] as! [[String: Any]]).map { $0["targetId"] as! String }
+        XCTAssertEqual(ids, ["T_A"])
+    }
+
+    func testReachingForAnotherBotsTabIsRefused() {
+        let broker = BrowserBroker(); broker.claim("T_B", for: b)
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        for method in ["Target.attachToTarget", "Target.closeTarget", "Target.activateTarget", "Target.getTargetInfo"] {
+            let o = f.fromClient(["id": 7, "method": method, "params": ["targetId": "T_B"]])
+            XCTAssertTrue(o.toChrome.isEmpty, method)
+            XCTAssertEqual(((o.toClient.first?["error"]) as? [String: Any])?["message"] as? String, CDPFilter.foreignTabMessage, method)
+        }
+        XCTAssertTrue(broker.isOwned("T_B", by: b), "and it's still theirs")
+        // A session id it was never given is refused too, even if it guesses one.
+        let guess = f.fromClient(["id": 8, "method": "Runtime.evaluate", "sessionId": "SB", "params": ["expression": "1"]])
+        XCTAssertTrue(guess.toChrome.isEmpty); XCTAssertNotNil(guess.toClient.first?["error"])
+        XCTAssertTrue(f.fromClient(["id": 9, "method": "Target.detachFromTarget", "params": ["sessionId": "SB"]]).toChrome.isEmpty)
+    }
+
+    func testOwnTabsWorkNormally() {
+        let broker = BrowserBroker()
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        let o = f.fromClient(["id": 3, "method": "Page.navigate", "sessionId": "SA", "params": ["url": "https://x"]])
+        XCTAssertEqual(o.toChrome.count, 1)
+        XCTAssertEqual(f.fromChrome(["id": 3, "sessionId": "SA", "result": [String: Any]()]).toClient.count, 1)
+        // Opening and closing its own tab.
+        _ = f.fromClient(["id": 4, "method": "Target.createTarget", "params": ["url": "about:blank"]])
+        _ = f.fromChrome(["id": 4, "result": ["targetId": "T_A2"]])
+        XCTAssertTrue(broker.isOwned("T_A2", by: a))
+        XCTAssertEqual(f.fromClient(["id": 5, "method": "Target.closeTarget", "params": ["targetId": "T_A2"]]).toChrome.count, 1)
+        _ = f.fromChrome(["id": 5, "result": ["success": true]])
+        XCTAssertNil(broker.owner(ofTab: "T_A2"))
+    }
+
+    func testFramesAndWorkersOfAnOwnedTabStayAttached() {
+        let broker = BrowserBroker()
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        XCTAssertEqual(f.fromChrome(attached("F1", session: "SF", parent: "SA", type: "iframe")).toClient.count, 1)
+        XCTAssertEqual(f.fromChrome(["method": "Runtime.executionContextCreated", "sessionId": "SF", "params": [String: Any]()]).toClient.count, 1)
+    }
+
+    func testAPopupOfAnOwnedTabBelongsToTheSameBot() {
+        let broker = BrowserBroker()
+        var fa = connected(a, broker, tab: "T_A", session: "SA")
+        var fb = connected(b, broker, tab: "T_B", session: "SB")
+        let popup: [String: Any] = ["method": "Target.attachedToTarget", "params": ["sessionId": "SP", "targetInfo": info("T_P", opener: "T_A")]]
+        XCTAssertTrue(fb.fromChrome(popup).toClient.isEmpty, "the other bot doesn't get it")
+        XCTAssertEqual(fa.fromChrome(popup).toClient.count, 1)
+        XCTAssertTrue(broker.isOwned("T_P", by: a))
+    }
+
+    func testBotsCantCloseChrome() {
+        let broker = BrowserBroker()
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        for method in ["Browser.close", "Target.disposeBrowserContext", "Browser.crash"] {
+            let o = f.fromClient(["id": 2, "method": method])
+            XCTAssertTrue(o.toChrome.isEmpty, method); XCTAssertNotNil(o.toClient.first?["error"])
+        }
+    }
+
+    func testSignInLockRefusesEverythingWithAPlainMessage() {
+        let broker = BrowserBroker()
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        broker.lockBrowser()
+        let o = f.fromClient(["id": 2, "method": "Page.navigate", "sessionId": "SA", "params": ["url": "https://x"]])
+        XCTAssertTrue(o.toChrome.isEmpty)
+        XCTAssertTrue((((o.toClient[0]["error"]) as? [String: Any])?["message"] as? String ?? "").contains("signing in"))
+        broker.unlockBrowser()
+        XCTAssertEqual(f.fromClient(["id": 3, "method": "Page.navigate", "sessionId": "SA", "params": ["url": "https://x"]]).toChrome.count, 1)
+    }
+
+    func testDownloadsOnlyReachTheBotThatStartedThem() {
+        let broker = BrowserBroker()
+        var fa = connected(a, broker, tab: "T_A", session: "SA")
+        var fb = connected(b, broker, tab: "T_B", session: "SB")
+        let begin: [String: Any] = ["method": "Browser.downloadWillBegin", "params": ["frameId": "T_A", "guid": "g1", "url": "u"]]
+        XCTAssertEqual(fa.fromChrome(begin).toClient.count, 1); XCTAssertTrue(fb.fromChrome(begin).toClient.isEmpty)
+        let progress: [String: Any] = ["method": "Browser.downloadProgress", "params": ["guid": "g1", "state": "completed"]]
+        XCTAssertTrue(fb.fromChrome(progress).toClient.isEmpty); XCTAssertEqual(fa.fromChrome(progress).toClient.count, 1)
+    }
+
+    func testClosedTabsAreForgottenAndTitlesTracked() {
+        let broker = BrowserBroker()
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        _ = f.fromChrome(["method": "Target.targetInfoChanged", "params": ["targetInfo": info("T_A", title: "Inbox")]])
+        XCTAssertEqual(broker.tabs(of: a).first?.title, "Inbox")
+        _ = f.fromChrome(["method": "Target.targetDestroyed", "params": ["targetId": "T_A"]])
+        XCTAssertTrue(broker.tabs(of: a).isEmpty)
+    }
+}

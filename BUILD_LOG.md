@@ -2061,3 +2061,10 @@ From Anthropic's "Unhobbling agent harnesses" (8 Dec 2026).
 - The bot Permissions screen said Full access can "edit any file", which wasn't true: Launchpad's code checkout (`Sources`, `Tests`, `scripts`, `.github`, `iOS`, `Package.swift`, `.git/hooks`) and its data and settings files are off limits to every bot (`c6176b3`).
 - `ProtectedAreas` (Core) holds the list, the one-line reason and the worktree route; shown under the permission picker. Full access text now says "except the protected areas".
 - Tests: `ProtectedAreasTests` (also checks the list against the real sandbox profile). 801 tests, 0 failures, 3 skips. Not looked at on screen.
+
+## 2026-12-10: Browser tab broker, Core part (BrowserBroker + CDPFilter)
+- Why: the shared Chrome (`3199898`) stays open, but every bot's Playwright could see and drive every tab. Design and the proof with real Playwright + Chrome: `workspace/browser-broker/DESIGN.md` in the dev-team group.
+- `BrowserBroker`: who owns which tab (owner = bot + group/project), saved to a file so an app restart keeps it, `reconcile` drops tabs Chrome lost, release/forget, the sign-in lock, and per-run secret tokens (a bot connects with a token the app issued, never an owner name it chose).
+- `CDPFilter`: one per bot connection, pure message rewriting for the app's proxy. Hides other bots' tabs and detaches them, refuses attach/close/activate/read of a foreign tab and unknown sessions, adopts popups of an owned tab, keeps frames and workers of owned tabs, refuses `Browser.close`, only passes downloads to the bot that started them, gives a new owner a blank first tab (Playwright waits for one), and refuses everything with a plain message while locked.
+- Not built here (app side, Frontend): the proxy listener, per-run endpoints, the Browsers panel and lock button. Still to do for isolation to be real: a sandbox rule so bots can't reach Chrome's own debug port.
+- Tests: 18 new (`BrowserBrokerTests`, `CDPFilterTests`), including two bots through one broker.

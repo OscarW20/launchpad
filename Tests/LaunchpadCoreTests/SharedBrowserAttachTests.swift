@@ -54,6 +54,15 @@ final class SharedBrowserAttachTests: XCTestCase {
         XCTAssertTrue(SharedBrowser.fallbackNote(bot: "Tester", waitedSeconds: 20).contains("Tester"))
     }
 
+    func testTheRunsBrowserTokenReachesTheInvocationSoTheAppCanBindItToTheProcess() {
+        var o = RunOptions(); o.browserToken = "tok"
+        for engine in [BotEngine.claude, .codex] {
+            let inv = EngineCommand.invocation(for: Bot(id: "b", name: "B", engine: engine), prompt: "x", botDirectory: URL(fileURLWithPath: "/b"), sessionId: nil, options: o)
+            XCTAssertEqual(inv.browserToken, "tok", "\(engine)")
+        }
+        XCTAssertNil(EngineCommand.invocation(for: Bot(id: "b", name: "B"), prompt: "x", botDirectory: URL(fileURLWithPath: "/b"), sessionId: nil).browserToken)
+    }
+
     func testChromesDebugPortIsOneChromeWontLoadPagesFromAndBotsCantConnectTo() {
         // Chrome's restricted (unsafe) ports include 6665-6669.
         XCTAssertTrue((6665...6669).contains(SharedBrowser.defaultPort))

@@ -24,6 +24,9 @@ public final class RunHandle: @unchecked Sendable {
 public final class EngineRunner: @unchecked Sendable {
     public let locator: CLILocator
 
+    /// Called with the invocation and the engine's process id right after it starts (the app ties a run's browser token to it).
+    public var onProcessStart: (@Sendable (EngineInvocation, Int32) -> Void)?
+
     public init(locator: CLILocator = CLILocator()) {
         self.locator = locator
     }
@@ -36,8 +39,9 @@ public final class EngineRunner: @unchecked Sendable {
 
         let handle = RunHandle(events: stream) { state.cancel() }
 
+        let onStart = onProcessStart
         Self.spawnThread { [locator] in
-            Self.execute(invocation, locator: locator, state: state, emit: { cont.yield($0) })
+            Self.execute(invocation, locator: locator, state: state, onStart: onStart, emit: { cont.yield($0) })
             cont.finish()
         }
         cont.onTermination = { reason in
@@ -53,7 +57,7 @@ public final class EngineRunner: @unchecked Sendable {
         t.start()
     }
 
-    private static func execute(_ inv: EngineInvocation, locator: CLILocator, state: RunState, emit: @escaping (RunEvent) -> Void) {
+    private static func execute(_ inv: EngineInvocation, locator: CLILocator, state: RunState, onStart: (@Sendable (EngineInvocation, Int32) -> Void)? = nil, emit: @escaping (RunEvent) -> Void) {
         if inv.engine == .local {
             guard let request = inv.local else {
                 emit(.failed(LocalModelErrors.badURL(nil)))
@@ -86,6 +90,7 @@ public final class EngineRunner: @unchecked Sendable {
             emit(.failed(ErrorClassifier.classify(engine: inv.engine, text: "\(error.localizedDescription)", exitCode: 127)))
             return
         }
+        onStart?(inv, process.processIdentifier)
         guard state.attach(process) else {
             // Stop was pressed before the process started.
             process.terminate()

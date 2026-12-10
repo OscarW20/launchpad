@@ -33,6 +33,31 @@ final class BrowserBrokerTests: XCTestCase {
         XCTAssertTrue(broker.isOwned("T1", by: a), "tabs outlive the run")
     }
 
+    func testACopiedTokenOnlyWorksInsideTheRunsOwnProcessTree() {
+        let broker = BrowserBroker()
+        // 100 = the run's engine; 101 = its node; 102 = the Playwright server; 200 = another bot's run; 300 = some other program.
+        let parents: [Int32: Int32] = [102: 101, 101: 100, 100: 50, 200: 50, 300: 1]
+        let parentOf: (Int32) -> Int32? = { parents[$0] }
+        let token = broker.issueToken(for: a)
+        XCTAssertNil(broker.owner(forToken: token, peerPid: 102, parentOf: parentOf), "not bound yet: refused")
+        broker.bind(token: token, rootPid: 100)
+        XCTAssertEqual(broker.owner(forToken: token, peerPid: 102, parentOf: parentOf), a)
+        XCTAssertEqual(broker.owner(forToken: token, peerPid: 100, parentOf: parentOf), a, "the engine itself")
+        XCTAssertNil(broker.owner(forToken: token, peerPid: 200, parentOf: parentOf), "another bot that read the token")
+        XCTAssertNil(broker.owner(forToken: token, peerPid: 300, parentOf: parentOf))
+        XCTAssertNil(broker.owner(forToken: token, peerPid: nil, parentOf: parentOf), "unknown peer fails closed")
+        XCTAssertNil(broker.owner(forToken: "guess", peerPid: 102, parentOf: parentOf))
+        XCTAssertNil(broker.owner(forToken: token, peerPid: 999, parentOf: { _ in nil }))
+        broker.revoke(token: token)
+        XCTAssertNil(broker.owner(forToken: token, peerPid: 102, parentOf: parentOf))
+    }
+
+    func testAParentLoopCantHangTheCheck() {
+        let broker = BrowserBroker()
+        let t = broker.issueToken(for: a); broker.bind(token: t, rootPid: 100)
+        XCTAssertNil(broker.owner(forToken: t, peerPid: 5, parentOf: { $0 == 5 ? 6 : 5 }))
+    }
+
     func testOwnershipSurvivesAnAppRestartAndReconcileDropsDeadTabs() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("tabs-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }

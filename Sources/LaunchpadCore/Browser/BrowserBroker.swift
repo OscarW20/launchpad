@@ -29,6 +29,7 @@ public final class BrowserBroker: @unchecked Sendable {
     private let lock = NSLock()
     private var byTarget: [String: BrowserTab] = [:]
     private var tokens: [String: BrowserOwner] = [:]
+    private var roots: [String: Int32] = [:]
     private var locked = false
     private var lockedReason = ""
     private let file: URL?
@@ -60,7 +61,28 @@ public final class BrowserBroker: @unchecked Sendable {
 
     /// A run ended: its token stops working. Its tabs stay.
     public func revoke(token: String) {
-        lock.lock(); tokens[token] = nil; lock.unlock()
+        lock.lock(); tokens[token] = nil; roots[token] = nil; lock.unlock()
+    }
+
+    /// Ties a token to the run's engine process, once it has started. The token is in the browser server's command line, which
+    /// another process of the same user might read; with this, a copied token only works from inside that run's own process tree.
+    public func bind(token: String, rootPid: Int32) {
+        lock.lock(); if tokens[token] != nil { roots[token] = rootPid }; lock.unlock()
+    }
+
+    /// Who may connect with `token`: only a process that is the bound run's process or one of its descendants. Fails closed: an
+    /// unbound token, an unknown peer or a broken chain all give nil. `parentOf` returns a process's parent (nil at the top).
+    public func owner(forToken token: String, peerPid: Int32?, parentOf: (Int32) -> Int32?) -> BrowserOwner? {
+        lock.lock()
+        let owner = tokens[token], root = roots[token]
+        lock.unlock()
+        guard let owner, let root, var pid = peerPid else { return nil }
+        for _ in 0..<64 {
+            if pid == root { return owner }
+            guard let parent = parentOf(pid), parent > 1, parent != pid else { return nil }
+            pid = parent
+        }
+        return nil
     }
 
     // MARK: Tabs

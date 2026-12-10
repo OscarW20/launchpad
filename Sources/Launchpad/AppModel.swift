@@ -305,6 +305,11 @@ final class AppModel {
         secrets = KeychainSecretStore()
         grants = ApprovalGrants(paths: paths)
         runner = EngineRunner()
+        // A run's browser token only works from inside that run's own process tree (see BrowserBroker.bind).
+        runner.onProcessStart = { inv, pid in
+            guard let token = inv.browserToken else { return }
+            Task { @MainActor in SharedBrowserHost.shared.broker.bind(token: token, rootPid: pid) }
+        }
         memory = MemoryStore(paths: paths)
         reviewer = MemoryReviewer(paths: paths, store: memory, engine: MemoryReviewer.engine(using: runner))
         inbox = ApprovalInbox(paths: paths)
@@ -1347,6 +1352,7 @@ final class AppModel {
             if SharedBrowserHost.shared.readyURL(for: browser, locator: runner.locator, paths: paths) != nil,
                let issued = SharedBrowserHost.shared.issue(owner: owner) {
                 o.sharedBrowserURL = issued.endpoint
+                o.browserToken = issued.token
                 browserToken = issued.token
             }
         }
@@ -1458,6 +1464,7 @@ final class AppModel {
                                                          seconds: SharedBrowser.runWaitSeconds) != nil,
            let owner = setup.browserOwner, let issued = SharedBrowserHost.shared.issue(owner: owner) {
             setup.options.sharedBrowserURL = issued.endpoint
+            setup.options.browserToken = issued.token
             setup.browserToken = issued.token
         } else {
             Self.browserLog.notice("\(SharedBrowser.fallbackNote(bot: bot.name, waitedSeconds: SharedBrowser.runWaitSeconds), privacy: .public)")

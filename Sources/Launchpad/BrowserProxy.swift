@@ -143,7 +143,9 @@ private final class ProxyConnection: @unchecked Sendable {
         // Browsers send an Origin; a local page must not be able to reach this. Playwright doesn't send one.
         if headers["origin"] != nil { return refuse(403) }
         let token = String(first[1]).split(separator: "?").first.map(String.init)?.trimmingCharacters(in: CharacterSet(charactersIn: "/")) ?? ""
-        guard let owner = broker.owner(forToken: token) else { return refuse(403) }
+        // The token is in the bot's Playwright command line, which another process of the same user could read, so it only counts
+        // from a process inside the run it was issued to. Anything else, or a peer we can't identify, is refused.
+        guard let owner = broker.owner(forToken: token, peerPid: peerPid(), parentOf: PeerProcess.parent(of:)) else { return refuse(403) }
         guard headers["upgrade"]?.lowercased() == "websocket", let key = headers["sec-websocket-key"] else { return refuse(400) }
         let accept = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
         let response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n"
@@ -151,6 +153,13 @@ private final class ProxyConnection: @unchecked Sendable {
         upgraded = true
         filter = CDPFilter(owner: owner, broker: broker)
         connectUpstream()
+    }
+
+    /// The process at the other end of this connection (nil if it can't be found).
+    private func peerPid() -> Int32? {
+        guard case let .hostPort(_, remote)? = conn.currentPath?.remoteEndpoint,
+              case let .hostPort(_, local)? = conn.currentPath?.localEndpoint else { return nil }
+        return PeerProcess.pid(clientPort: remote.rawValue, serverPort: local.rawValue)
     }
 
     private func refuse(_ status: Int) {

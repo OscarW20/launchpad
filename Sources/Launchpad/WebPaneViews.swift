@@ -83,7 +83,7 @@ final class WebPaneCenter {
         broker = BrowserBroker(file: paths.launchpadData.appendingPathComponent("webpane-tabs.json"))
         dir = paths.approvalRequests.appendingPathComponent("webpane", isDirectory: true)
         let b = broker
-        service = WebPaneService(broker: b, host: adapter, ownerForToken: { b.owner(forToken: $0) })
+        service = WebPaneService(broker: b, host: adapter, authorize: WebPaneService.processTreeAuthorizer(broker: b, parentOf: PeerProcess.parent(of:)))
         // Tabs from an earlier run of the app are gone: the web views don't survive a restart.
         _ = broker.reconcile(liveTargets: [])
         if enabled { startPolling() }
@@ -100,6 +100,9 @@ final class WebPaneCenter {
     }
 
     func revoke(token: String) { broker.revoke(token: token) }
+
+    /// The run's engine process has started: the token now only works from inside it.
+    func bind(token: String, rootPid: Int32) { broker.bind(token: token, rootPid: rootPid) }
 
     // MARK: Bridge
 

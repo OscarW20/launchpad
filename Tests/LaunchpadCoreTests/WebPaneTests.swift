@@ -161,4 +161,40 @@ final class WebPaneTests: XCTestCase {
         }
         XCTAssertTrue(WebPaneScripts.read.contains("password field"), "password values are never read out")
     }
+
+    // MARK: Process-tree check on the bridge
+
+    func testTheBridgeOnlyAnswersARunsOwnProcessTree() async {
+        let broker = BrowserBroker(), pane = FakePane()
+        let parents: [Int32: Int32] = [102: 101, 101: 100, 100: 50, 200: 50]       // 100 = this run's engine, 200 = another bot's run
+        let service = WebPaneService(broker: broker, host: pane, authorize: WebPaneService.processTreeAuthorizer(broker: broker, parentOf: { parents[$0] }))
+        let token = broker.issueToken(for: a)
+        func ask(pid: Int32?) async -> WebPaneResponse { await service.handle(WebPaneRequest(token: token, action: "tabs", pid: pid)) }
+        let early = await ask(pid: 102)
+        XCTAssertFalse(early.ok, "not bound to a process yet")
+        broker.bind(token: token, rootPid: 100)
+        let inside = await ask(pid: 102), engine = await ask(pid: 100)
+        XCTAssertTrue(inside.ok); XCTAssertTrue(engine.ok)
+        let other = await ask(pid: 200), none = await ask(pid: nil), stranger = await ask(pid: 999)
+        XCTAssertFalse(other.ok, "a copied token used from another bot's processes"); XCTAssertFalse(none.ok); XCTAssertFalse(stranger.ok)
+    }
+
+    func testTheToolReportsItsOwnProcessIdAndTheRunCarriesThePaneToken() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wp-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var t = Date(timeIntervalSince1970: 0)
+        _ = WebPaneIPC.submit(WebPaneRequest(token: "t", action: "tabs"), in: dir, timeout: 1, sleep: { t = t.addingTimeInterval($0) }, now: { t })
+        var seen: WebPaneRequest?
+        let server = DispatchQueue.global()
+        let done = expectation(description: "answered")
+        server.async {
+            for _ in 0..<100 { if let r = WebPaneIPC.pending(in: dir).first { seen = r; WebPaneIPC.respond(to: r, with: .init(ok: true, text: "ok"), in: dir); break }; Thread.sleep(forTimeInterval: 0.02) }
+            done.fulfill()
+        }
+        _ = WebPaneTool.call(["action": "tabs"], dir: dir, token: "tok", timeout: 5)
+        wait(for: [done], timeout: 5)
+        XCTAssertEqual(seen?.pid, ProcessInfo.processInfo.processIdentifier)
+        var o = RunOptions(); o.paneToken = "pane"
+        XCTAssertEqual(EngineCommand.invocation(for: Bot(id: "b", name: "B"), prompt: "x", botDirectory: URL(fileURLWithPath: "/b"), sessionId: nil, options: o).paneToken, "pane")
+    }
 }

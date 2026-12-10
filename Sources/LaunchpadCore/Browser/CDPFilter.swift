@@ -41,6 +41,11 @@ public struct CDPFilter {
         "SystemInfo.getFeatureState",
         // Every sign-in cookie in the shared profile at once. A page's own cookies (`Network.getCookies` on its session) still work.
         "Network.getAllCookies", "Storage.getCookies", "Storage.setCookies", "Storage.clearCookies",
+        // Wiping or rewriting sign-ins and caches for the whole shared profile: one bot would log every bot, and you, out.
+        "Network.clearBrowserCookies", "Network.deleteCookies", "Network.setCookie", "Network.setCookies", "Network.clearBrowserCache",
+        "Storage.clearDataForOrigin", "Storage.clearDataForStorageKey", "Storage.overrideQuotaForOrigin",
+        // Crashing a tab's renderer (a pinned tab would lose what's in it).
+        "Page.crash", "Page.crashRenderProcess",
     ]
 
     public let owner: BrowserOwner

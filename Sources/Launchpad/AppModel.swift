@@ -309,8 +309,10 @@ final class AppModel {
         runner = EngineRunner()
         // A run's browser token only works from inside that run's own process tree (see BrowserBroker.bind).
         runner.onProcessStart = { inv, pid in
-            guard let token = inv.browserToken else { return }
-            Task { @MainActor in SharedBrowserHost.shared.broker.bind(token: token, rootPid: pid) }
+            Task { @MainActor in
+                if let token = inv.browserToken { SharedBrowserHost.shared.broker.bind(token: token, rootPid: pid) }
+                if let token = inv.paneToken { WebPaneCenter.shared.bind(token: token, rootPid: pid) }
+            }
         }
         memory = MemoryStore(paths: paths)
         reviewer = MemoryReviewer(paths: paths, store: memory, engine: MemoryReviewer.engine(using: runner))
@@ -1403,6 +1405,7 @@ final class AppModel {
                 tools.webPaneDir = pane.dir
                 tools.webPaneToken = pane.token
                 setup.webPaneToken = pane.token
+                setup.options.paneToken = pane.token
             }
             if let exe = ChatToolsSetup.executable(nextTo: Bundle.main.executableURL), (try? tools.prepare()) != nil {
                 o.connectors.append(tools.connector(executable: exe))

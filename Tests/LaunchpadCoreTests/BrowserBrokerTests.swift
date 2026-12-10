@@ -314,7 +314,10 @@ final class CDPFilterTests: XCTestCase {
         let broker = BrowserBroker()
         var f = connected(a, broker, tab: "T_A", session: "SA")
         for method in ["Browser.grantPermissions", "Browser.resetPermissions", "Target.createBrowserContext", "SystemInfo.getProcessInfo",
-                       "Network.getAllCookies", "Storage.getCookies"] {
+                       "Network.getAllCookies", "Storage.getCookies",
+                       // sign-in wipes and renderer crashes
+                       "Network.clearBrowserCookies", "Network.deleteCookies", "Network.setCookie", "Network.setCookies",
+                       "Network.clearBrowserCache", "Storage.clearDataForOrigin", "Page.crash"] {
             let o = f.fromClient(["id": 2, "method": method])
             XCTAssertTrue(o.toChrome.isEmpty, method); XCTAssertNotNil(o.toClient.first?["error"], method)
         }

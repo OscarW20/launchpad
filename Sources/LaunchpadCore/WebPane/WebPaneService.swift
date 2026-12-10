@@ -25,8 +25,11 @@ public struct WebPaneRequest: Codable, Equatable, Sendable {
     public var ref: String?
     public var text: String?
     public var submit: Bool?
+    /// The tool process's own id (set by the tool). The app checks it sits inside the run the token was issued to.
+    public var pid: Int32?
     public init(id: String = UUID().uuidString, token: String, action: String, tab: String? = nil, url: String? = nil,
-                ref: String? = nil, text: String? = nil, submit: Bool? = nil) {
+                ref: String? = nil, text: String? = nil, submit: Bool? = nil, pid: Int32? = nil) {
+        self.pid = pid
         self.id = id; self.token = token; self.action = action; self.tab = tab; self.url = url; self.ref = ref; self.text = text; self.submit = submit
     }
 }
@@ -50,10 +53,24 @@ public final class WebPaneService: @unchecked Sendable {
 
     private let broker: BrowserBroker
     private let host: WebPaneHost
-    private let ownerForToken: @Sendable (String) -> BrowserOwner?
+    private let authorize: @Sendable (WebPaneRequest) -> BrowserOwner?
 
-    public init(broker: BrowserBroker, host: WebPaneHost, ownerForToken: @escaping @Sendable (String) -> BrowserOwner?) {
-        self.broker = broker; self.host = host; self.ownerForToken = ownerForToken
+    /// `authorize`: who is asking, from the request (nil = refused). Use `processTreeAuthorizer` in the app.
+    public init(broker: BrowserBroker, host: WebPaneHost, authorize: @escaping @Sendable (WebPaneRequest) -> BrowserOwner?) {
+        self.broker = broker; self.host = host; self.authorize = authorize
+    }
+
+    /// Token only (tests, and anywhere there's no process to check).
+    public convenience init(broker: BrowserBroker, host: WebPaneHost, ownerForToken: @escaping @Sendable (String) -> BrowserOwner?) {
+        self.init(broker: broker, host: host, authorize: { ownerForToken($0.token) })
+    }
+
+    /// The token must be one issued to a run, bound to that run's engine process (`BrowserBroker.bind`), and the tool process that
+    /// sent the request must be that engine or below it. A request with no process id, or one that isn't inside the run, is refused.
+    /// Limit: the process id is reported by the tool itself, so this stops a copied token being used from another bot's own
+    /// processes, not a bot that also lies about its id; a socket with peer credentials would close that.
+    public static func processTreeAuthorizer(broker: BrowserBroker, parentOf: @escaping @Sendable (Int32) -> Int32?) -> @Sendable (WebPaneRequest) -> BrowserOwner? {
+        { r in broker.owner(forToken: r.token, peerPid: r.pid, parentOf: parentOf) }
     }
 
     /// Only web pages: no files, scripts, data pages, or the app's own browser-debugging port.
@@ -75,7 +92,7 @@ public final class WebPaneService: @unchecked Sendable {
     }
 
     public func handle(_ r: WebPaneRequest) async -> WebPaneResponse {
-        guard let owner = ownerForToken(r.token) else { return .init(ok: false, text: "The browser isn't available to this run.") }
+        guard let owner = authorize(r) else { return .init(ok: false, text: "The browser isn't available to this run.") }
         if broker.isLocked { return .init(ok: false, text: broker.lockMessage) }
         guard Self.actions.contains(r.action) else { return .init(ok: false, text: "Unknown action. Use one of: \(Self.actions.joined(separator: ", ")).") }
 
@@ -218,7 +235,7 @@ public enum WebPaneTool {
                             sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) -> (content: [[String: Any]], isError: Bool) {
         func str(_ k: String) -> String? { (args[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
         let req = WebPaneRequest(token: token, action: (args["action"] as? String ?? "").lowercased(), tab: str("tab"), url: str("url"),
-                                 ref: str("ref"), text: args["text"] as? String, submit: args["submit"] as? Bool)
+                                 ref: str("ref"), text: args["text"] as? String, submit: args["submit"] as? Bool, pid: ProcessInfo.processInfo.processIdentifier)
         let res = WebPaneIPC.submit(req, in: dir, timeout: timeout, sleep: sleep)
         var content: [[String: Any]] = [["type": "text", "text": res.text]]
         if let png = res.png { content.append(["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"]) }

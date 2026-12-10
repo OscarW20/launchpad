@@ -27,6 +27,7 @@ public struct CDPFilter {
     static func foreign(_ method: String, _ id: String?) -> String {
         foreignTabMessage + " (" + method + (id.map { " " + $0 } ?? "") + ")"
     }
+    public static let pinnedMessage = "Not allowed: that tab is kept open for the user (they may be signed in to something there). Leave it open, or ask them to close it."
     public static let refusedMessage = "Not allowed: the browser belongs to Launchpad, and bots can't close it or its windows."
 
     /// Commands that name a tab and are refused for one the bot doesn't own.
@@ -138,6 +139,9 @@ public struct CDPFilter {
         if Self.tabCommands.contains(method), let targetId, !broker.isOwned(targetId, by: owner) {
             reply(Self.foreign(method, targetId)); return out
         }
+        // A tab kept open for the user can't be closed by a bot, by id or through its own session.
+        if method == "Target.closeTarget", let targetId, broker.isPinned(targetId) { reply(Self.pinnedMessage); return out }
+        if method == "Page.close", let sessionId, let tab = sessions[sessionId], broker.isPinned(tab) { reply(Self.pinnedMessage); return out }
         // Any command that names a session (detach, sendMessageToTarget, …) must name one of the bot's own.
         if let s = params["sessionId"] as? String, sessions[s] == nil, !browserSessions.contains(s) {
             reply(Self.foreign(method, s)); return out

@@ -16,7 +16,24 @@ public struct BrowserTab: Codable, Hashable, Sendable, Identifiable {
     public var title: String
     public var url: String
     public var openedAt: Date
+    /// Kept open for the user (a sign-in may be open in it): a bot can't close it, only the user can (Close or Release in the panel).
+    public var pinned: Bool = false
     public var id: String { targetId }
+
+    public init(targetId: String, owner: BrowserOwner, title: String, url: String, openedAt: Date, pinned: Bool = false) {
+        self.targetId = targetId; self.owner = owner; self.title = title; self.url = url; self.openedAt = openedAt; self.pinned = pinned
+    }
+
+    enum CodingKeys: String, CodingKey { case targetId, owner, title, url, openedAt, pinned }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        targetId = try c.decode(String.self, forKey: .targetId)
+        owner = try c.decode(BrowserOwner.self, forKey: .owner)
+        title = try c.decode(String.self, forKey: .title)
+        url = try c.decode(String.self, forKey: .url)
+        openedAt = try c.decode(Date.self, forKey: .openedAt)
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false     // ledgers saved before pinning
+    }
 }
 
 /// Which bot owns which tab in the app's Chrome, and whether you've locked the browser while you sign in.
@@ -153,6 +170,30 @@ public final class BrowserBroker: @unchecked Sendable {
         tab.title = title; tab.url = url
         byTarget[targetId] = tab
         save()
+    }
+
+    public func isPinned(_ targetId: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return byTarget[targetId]?.pinned ?? false
+    }
+
+    /// Keep a tab open for the user (or let bots close it again).
+    public func setPinned(_ targetId: String, _ pinned: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var tab = byTarget[targetId], tab.pinned != pinned else { return }
+        tab.pinned = pinned
+        byTarget[targetId] = tab
+        save()
+    }
+
+    /// Pins every tab open now (the user is about to sign in somewhere).
+    public func pinAll() {
+        lock.lock()
+        defer { lock.unlock() }
+        var changed = false
+        for (id, var tab) in byTarget where !tab.pinned { tab.pinned = true; byTarget[id] = tab; changed = true }
+        if changed { save() }
     }
 
     /// The tab is gone (closed), or you released it so nobody owns it any more (it stays open in Chrome, hidden from every bot).

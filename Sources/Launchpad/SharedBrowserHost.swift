@@ -2,6 +2,7 @@
 import Foundation
 import AppKit
 import Darwin
+import os
 import LaunchpadCore
 
 /// Owns the browser every bot uses (see SharedBrowser): Chrome, started by the app with a saved profile and a local debugging
@@ -95,7 +96,12 @@ final class SharedBrowserHost {
     /// `forRun: false` (warm-up at launch) does nothing: no window appears until a bot needs one.
     func readyURL(for connector: Connector, locator: CLILocator, paths: LaunchpadPaths, forRun: Bool = true) -> String? {
         configure(paths: paths)
-        guard forRun else { return nil }
+        guard forRun else {
+            // At launch: if Chrome is still running from before (an update or relaunch leaves it alone), pick it up so the app knows
+            // it's open. Nothing is started.
+            if !ready, Self.answers(port: port) { adopt() }
+            return nil
+        }
         if ready, Self.answers(port: port) { return SharedBrowser.endpoint(port: port) }
         ready = false
         start(paths: paths)
@@ -117,21 +123,32 @@ final class SharedBrowserHost {
     /// You pressed Close: shuts the browser (a sign-in that wasn't saved in the profile is lost). The next bot that needs it
     /// opens it again.
     func closeBrowser() async {
+        closingOnPurpose = true
+        Self.log.notice("Browser closed on purpose (Close pressed)")
         if let p = process, p.isRunning { p.terminate() } else { Self.terminateListener(port: port) }
+        unexpectedExit = nil
         ready = false
         heldSince = nil
         changes += 1
     }
 
-    /// Launchpad is quitting.
+    /// Launchpad is quitting (an update, a relaunch, or you quit it). Chrome is left running: it is yours too, and a sign-in you're in
+    /// the middle of (a login that only lasts the session, a code on its way) is lost the moment Chrome quits. The next launch finds it
+    /// on its port and carries on. Only the Close button, or quitting Chrome yourself, ends it.
     func stop() {
+        Self.log.notice("Launchpad quitting: leaving Chrome running")
         proxy?.stop()
         proxy = nil
-        if let p = process, p.isRunning { p.terminate() }
+        process?.terminationHandler = nil
         process = nil
         ready = false
         heldSince = nil
     }
+
+    private static let log = Logger(subsystem: "Launchpad", category: "browser")
+    /// Set when Chrome ended and you hadn't pressed Close: for the Browsers panel. Cleared when it's open again.
+    private(set) var unexpectedExit: String?
+    private var closingOnPurpose = false
 
     private func start(paths: LaunchpadPaths) {
         guard !starting else { return }
@@ -148,9 +165,19 @@ final class SharedBrowserHost {
         p.standardInput = FileHandle.nullDevice
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        p.terminationHandler = { [weak self] _ in
+        p.terminationHandler = { [weak self] ended in
+            let reason = ended.terminationReason == .uncaughtSignal ? "killed by signal \(ended.terminationStatus)" : "exited with code \(ended.terminationStatus)"
             Task { @MainActor in
                 guard let self, self.process === p else { return }
+                let onPurpose = self.closingOnPurpose
+                self.closingOnPurpose = false
+                if onPurpose {
+                    Self.log.notice("Chrome ended after Close: \(reason, privacy: .public)")
+                } else {
+                    // Nothing in the app ends Chrome except Close: this was you quitting it, a crash, or macOS.
+                    Self.log.error("Chrome ended on its own: \(reason, privacy: .public)")
+                    self.unexpectedExit = "The browser closed on its own (\(reason)). Anything not saved in its profile, like a login that only lasts the session, is gone. The next bot that needs it opens it again."
+                }
                 self.process = nil
                 self.ready = false
                 self.starting = false
@@ -177,6 +204,7 @@ final class SharedBrowserHost {
     }
 
     private func adopt() {
+        unexpectedExit = nil
         ready = true
         if heldSince == nil { heldSince = Date(); changes += 1 }
         // Chrome (re)connected: tabs that were closed while the app wasn't watching stop being listed.

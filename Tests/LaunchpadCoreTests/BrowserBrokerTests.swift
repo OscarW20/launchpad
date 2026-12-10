@@ -91,6 +91,21 @@ final class BrowserBrokerTests: XCTestCase {
         XCTAssertNil(broker.owner(ofTab: "T1"))
     }
 
+    func testPinnedTabsSurviveAndOldLedgersStillLoad() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("pin-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let first = BrowserBroker(file: file)
+        first.claim("T1", for: a); first.claim("T2", for: a)
+        first.setPinned("T1", true)
+        XCTAssertTrue(BrowserBroker(file: file).isPinned("T1")); XCTAssertFalse(BrowserBroker(file: file).isPinned("T2"))
+        first.pinAll(); XCTAssertTrue(first.isPinned("T2"))
+        // A ledger written before pinning existed has no "pinned" key.
+        let old = #"[{"targetId":"T9","owner":{"botId":"x","scope":""},"title":"","url":"","openedAt":"2026-12-10T09:00:00Z"}]"#
+        try old.write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertTrue(BrowserBroker(file: file).isOwned("T9", by: BrowserOwner(botId: "x")))
+        XCTAssertFalse(BrowserBroker(file: file).isPinned("T9"))
+    }
+
     func testSignInLock() {
         let broker = BrowserBroker()
         XCTAssertFalse(broker.isLocked)
@@ -409,5 +424,18 @@ final class CDPFilterTests: XCTestCase {
         // And another bot's tab announced on it is detached, not shown.
         let o = f.fromChrome(["method": "Target.attachedToTarget", "sessionId": "BS", "params": ["sessionId": "SB", "targetInfo": info("T_B")]])
         XCTAssertTrue(o.toClient.isEmpty); XCTAssertEqual(o.toChrome.first?["method"] as? String, "Target.detachFromTarget")
+    }
+
+    func testABotCantCloseATabKeptOpenForTheUser() {
+        let broker = BrowserBroker()
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        broker.setPinned("T_A", true)
+        let byId = f.fromClient(["id": 30, "method": "Target.closeTarget", "params": ["targetId": "T_A"]])
+        XCTAssertTrue(byId.toChrome.isEmpty); XCTAssertEqual(((byId.toClient.first?["error"]) as? [String: Any])?["message"] as? String, CDPFilter.pinnedMessage)
+        let viaPage = f.fromClient(["id": 31, "method": "Page.close", "sessionId": "SA"])
+        XCTAssertTrue(viaPage.toChrome.isEmpty); XCTAssertNotNil(viaPage.toClient.first?["error"])
+        XCTAssertEqual(f.fromClient(["id": 32, "method": "Page.navigate", "sessionId": "SA", "params": ["url": "https://x"]]).toChrome.count, 1, "it can still use it")
+        broker.setPinned("T_A", false)
+        XCTAssertEqual(f.fromClient(["id": 33, "method": "Target.closeTarget", "params": ["targetId": "T_A"]]).toChrome.count, 1)
     }
 }

@@ -63,6 +63,11 @@ struct BrowsersPanel: View {
                 .controlSize(.small)
                 .help("While locked, bots can't use the browser. Anything they try is refused with a note that you're signing in.")
             }
+            if let gone = SharedBrowserHost.shared.unexpectedExit {
+                Label(gone, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11)).foregroundStyle(Theme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if tabs.isEmpty {
                 Text(loaded ? "No tabs open for the bots right now." : "Looking…")
                     .font(.system(size: 12)).foregroundStyle(Theme.secondary)
@@ -90,7 +95,7 @@ struct BrowsersPanel: View {
         return HStack(alignment: .top, spacing: 10) {
             AvatarView(bot: bot, size: 26)
             VStack(alignment: .leading, spacing: 2) {
-                Text(tab.title.isEmpty ? (tab.url.isEmpty ? "New tab" : tab.url) : tab.title)
+                Text((tab.pinned ? "📌 " : "") + (tab.title.isEmpty ? (tab.url.isEmpty ? "New tab" : tab.url) : tab.title))
                     .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                 Text([bot?.name ?? tab.owner.botId, group?.displayName, WorkSummary.elapsed(since: tab.openedAt, now: Date())]
                         .compactMap { $0 }.joined(separator: " · "))
@@ -99,6 +104,10 @@ struct BrowsersPanel: View {
             Spacer(minLength: 4)
             Menu {
                 Button("Bring to front") { Task { await SharedBrowserHost.shared.bringToFront(tab.targetId) } }
+                Button(tab.pinned ? "Let bots close it" : "Keep open (I'm signed in here)") {
+                    SharedBrowserHost.shared.broker.setPinned(tab.targetId, !tab.pinned)
+                    if let i = tabs.firstIndex(where: { $0.id == tab.id }) { tabs[i].pinned.toggle() }
+                }
                 Button("Release") { SharedBrowserHost.shared.release(tab.targetId); tabs.removeAll { $0.id == tab.id } }
                 Button("Close tab", role: .destructive) {
                     Task { await SharedBrowserHost.shared.closeTab(tab.targetId); tabs.removeAll { $0.id == tab.id } }
@@ -113,7 +122,8 @@ struct BrowsersPanel: View {
 
     private func setLock(_ on: Bool) {
         let broker = SharedBrowserHost.shared.broker
-        if on { broker.lockBrowser() } else { broker.unlockBrowser() }
+        // Locking keeps every open tab too: you're about to sign in, and a bot closing that tab afterwards would lose the sign-in.
+        if on { broker.pinAll(); broker.lockBrowser() } else { broker.unlockBrowser() }
         locked = on
     }
 }

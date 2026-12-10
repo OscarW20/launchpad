@@ -19,7 +19,7 @@ struct BrowserOpenIndicator: View {
                     Button("Close") { Task { await host.closeBrowser() } }
                         .buttonStyle(SoftButtonStyle())
                         .controlSize(.mini)
-                        .help("Closes the browser the bots are using. Anything you're signed in to there is lost, and the next bot that needs a browser opens a new one.")
+                        .help("Closes the browser the bots are using. Sign-ins are saved in its profile, so they're still there when the next bot opens it.")
                 }
                 .foregroundStyle(Theme.accentText)
                 .padding(.horizontal, 8).padding(.vertical, 3)

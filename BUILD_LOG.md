@@ -2047,3 +2047,12 @@ From Anthropic's "Unhobbling agent harnesses" (8 Dec 2026).
 - **Skill descriptions:** `description: >-` / `|` blocks (and plain values that wrap) are now read as their text, including a blank line inside the block. The popover showed `>-` for `caveman`, `apple-design` and `appllama-app-design`; those descriptions also reach the prompt now.
 - **Tried for real:** a session started with no skills, then resumed with the app's message: the bot named `caveman` and its file; on the next turn, with no repeat, it still knew.
 - **Tests:** 5 new; suite 800, 0 failures, 3 skips.
+
+## Shared browser owned by the app, not by a bot session (Backend, Lead, Chief of Staff, 2026-12-10)
+
+- **Bug:** a browser a bot opened for Oscar closed when another bot sent a message, and "Browser open" flipped between open and closed. The `a0327b0` holder session wasn't enough.
+- **Cause (Backend, tested against real `@playwright/mcp` 0.0.86):** with `--shared-browser-context` the browser belongs to Playwright's sessions; when a session ends the server closes the browser, and `browser_close` is refused in that mode, so the Close button never worked. Any race or lapse of the holder session let the next bot's exit close it.
+- **Fix:** the app starts Chrome itself (visible, saved profile in `.launchpad/browser-profile`, a debugging port), not tied to any run, and each bot's Playwright only attaches with `--cdp-endpoint`. Attached browsers are never closed by a session. `BrowserHold` is gone. Close now ends the app's Chrome; sign-ins stay in the profile. An already-running Chrome on port 9333 is adopted after an app crash. If no Chrome is found, the old per-run browser is used.
+- **Security note:** any local process can drive that browser through the debug port, the same exposure as the old local HTTP server.
+- **Tests:** `SharedBrowserAttachTests` replaces `BrowserHoldTests` and the old `SharedBrowserTests`; suite 798, 0 failures, 3 skips. Backend's manual check: three bot sessions in a row, each saw the previous page, Chrome stayed up. Not tried in the running app.
+- **How it got applied:** the checkout's `Sources` and `Tests` are write-protected for every bot since the security fix `c6176b3`, so writes there fail with "Operation not permitted" whatever a bot's permission setting says. Bots work in their own `git worktree` under `bots/<id>/workspace/` and push from there.

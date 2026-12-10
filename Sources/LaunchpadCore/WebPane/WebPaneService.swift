@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 /// What the app's built-in browser (a WKWebView pane) has to be able to do. The app implements it; `WebPaneService` is what bots reach.
 /// `readPage`, `click` and `type` run `WebPaneScripts` in the page's own content world.
@@ -119,6 +124,97 @@ public final class WebPaneService: @unchecked Sendable {
         return (u, nil)
     }
 
+    /// Every address `host` points to, as numbers (`getaddrinfo`, so odd spellings such as 127.1, 0x7f000001, 2130706433 and
+    /// IPv6 forms come out as what they are, and a name like 127.0.0.1.nip.io comes out as the address it resolves to).
+    /// Empty if it doesn't resolve.
+    public static func resolveAddresses(_ host: String) -> [String] {
+        var hints = addrinfo()
+        hints.ai_family = AF_UNSPEC
+        #if canImport(Darwin)
+        hints.ai_socktype = SOCK_STREAM
+        #else
+        hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
+        #endif
+        var list: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, nil, &hints, &list) == 0, let first = list else { return [] }
+        defer { freeaddrinfo(list) }
+        var out: [String] = []
+        var cursor: UnsafeMutablePointer<addrinfo>? = first
+        while let ai = cursor {
+            var buffer = [CChar](repeating: 0, count: 64)
+            if let addr = ai.pointee.ai_addr {
+                if ai.pointee.ai_family == AF_INET {
+                    addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { p in
+                        var a = p.pointee.sin_addr
+                        if inet_ntop(AF_INET, &a, &buffer, socklen_t(buffer.count)) != nil { out.append(String(cString: buffer)) }
+                    }
+                } else if ai.pointee.ai_family == AF_INET6 {
+                    addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { p in
+                        var a = p.pointee.sin6_addr
+                        if inet_ntop(AF_INET6, &a, &buffer, socklen_t(buffer.count)) != nil { out.append(String(cString: buffer)) }
+                    }
+                }
+            }
+            cursor = ai.pointee.ai_next
+        }
+        return out
+    }
+
+    /// How a browser reads a host written as numbers (the URL standard): 1 to 4 parts, each decimal, hex (0x…) or octal (leading 0),
+    /// the last part filling the rest. So 127.1, 0x7f000001, 2130706433 and 0177.0.0.1 are all 127.0.0.1. Nil if it isn't that kind
+    /// of host. (The system resolver reads some of these differently, so the browser's reading is checked first.)
+    public static func browserIPv4(_ host: String) -> String? {
+        var parts = host.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        if parts.last == "" { parts.removeLast() }
+        guard (1...4).contains(parts.count) else { return nil }
+        var numbers: [UInt64] = []
+        for part in parts {
+            guard !part.isEmpty else { return nil }
+            var text = Substring(part), radix = 10
+            if text.hasPrefix("0x") || text.hasPrefix("0X") { text = text.dropFirst(2); radix = 16 }
+            else if text.count > 1, text.hasPrefix("0") { text = text.dropFirst(); radix = 8 }
+            if text.isEmpty { numbers.append(0); continue }
+            guard let n = UInt64(text, radix: radix) else { return nil }
+            numbers.append(n)
+        }
+        let last = numbers.removeLast()
+        guard numbers.allSatisfy({ $0 < 256 }), last < (UInt64(1) << UInt64(8 * (5 - parts.count))) else { return nil }
+        var value = last
+        for (i, n) in numbers.enumerated() { value += n << UInt64(8 * (3 - i)) }
+        return "\(value >> 24 & 255).\(value >> 16 & 255).\(value >> 8 & 255).\(value & 255)"
+    }
+
+    /// Is this numeric address this machine (127.0.0.0/8, 0.0.0.0, ::1, ::, or one of those inside an IPv6 wrapper)?
+    public static func isThisMachine(_ address: String) -> Bool {
+        var v4 = in_addr()
+        if inet_pton(AF_INET, address, &v4) == 1 {
+            let first = UInt32(bigEndian: v4.s_addr) >> 24
+            return first == 127 || v4.s_addr == 0
+        }
+        var v6 = in6_addr()
+        guard inet_pton(AF_INET6, address, &v6) == 1 else { return false }
+        let b = withUnsafeBytes(of: &v6) { Array($0) }
+        if b.dropLast().allSatisfy({ $0 == 0 }) && (b.last == 0 || b.last == 1) { return true }          // :: and ::1
+        if b[0..<10].allSatisfy({ $0 == 0 }) && b[10] == 0xff && b[11] == 0xff { return b[12] == 127 || b[12...15].allSatisfy { $0 == 0 } }  // ::ffff:127.x.x.x
+        return false
+    }
+
+    /// `checkURL`, plus where the address really goes: the app's browser-control port is refused however the host is spelled or named
+    /// (127.1, 0x7f000001, a decimal number, [::1], ::ffff:127.0.0.1, or a name that points at this machine). Only an address with that
+    /// port is looked up. A name that doesn't resolve is let through (it can't load anyway).
+    public static func checkURLResolved(_ raw: String, resolve: @escaping @Sendable (String) -> [String] = WebPaneService.resolveAddresses) async -> (url: URL?, problem: String?) {
+        let first = checkURL(raw)
+        guard let url = first.url else { return first }
+        guard url.port == SharedBrowser.defaultPort, let host = url.host else { return first }
+        var addresses: [String] = []
+        if let numeric = browserIPv4(host) { addresses.append(numeric) }
+        addresses += await withCheckedContinuation { (k: CheckedContinuation<[String], Never>) in
+            DispatchQueue.global().async { k.resume(returning: resolve(host)) }
+        }
+        if addresses.contains(where: isThisMachine) { return (nil, "That address is the app's own browser-control port, which bots can't open.") }
+        return first
+    }
+
     static func validRef(_ s: String?) -> String? {
         guard let s, s.count <= 8, s.first == "e", s.dropFirst().allSatisfy(\.isNumber), s.count > 1 else { return nil }
         return s
@@ -151,7 +247,7 @@ public final class WebPaneService: @unchecked Sendable {
         case "dialog":
             guard ["accept", "dismiss"].contains((opts["kind"] ?? "").lowercased()) else { return .init(ok: false, text: "Give `kind`: accept or dismiss (with `text` to answer a prompt).") }
         case "download":
-            if let u = opts["url"], !u.isEmpty { if let problem = Self.checkURL(u).problem { return .init(ok: false, text: problem) } }
+            if let u = opts["url"], !u.isEmpty { if let problem = await Self.checkURLResolved(u).problem { return .init(ok: false, text: problem) } }
             else if Self.validRef(opts["ref"]) == nil { return .init(ok: false, text: "Give `url` to download, or the `ref` of a link or button that starts the download.") }
         default: break
         }
@@ -176,7 +272,7 @@ public final class WebPaneService: @unchecked Sendable {
             return .init(ok: true, text: lines.isEmpty ? "You have no tabs open. Use `open` with a url." : lines.joined(separator: "\n"))
         }
         if r.action == "open" {
-            let (url, problem) = Self.checkURL(r.url ?? "")
+            let (url, problem) = await Self.checkURLResolved(r.url ?? "")
             guard let url else { return .init(ok: false, text: problem ?? "Bad address.") }
             guard broker.tabs(of: owner).count < Self.maxTabsPerOwner else {
                 return .init(ok: false, text: "You have \(Self.maxTabsPerOwner) tabs open. Close one first.")
@@ -194,7 +290,7 @@ public final class WebPaneService: @unchecked Sendable {
         do {
             switch r.action {
             case "goto":
-                let (url, problem) = Self.checkURL(r.url ?? "")
+                let (url, problem) = await Self.checkURLResolved(r.url ?? "")
                 guard let url else { return .init(ok: false, text: problem ?? "Bad address.") }
                 try await host.navigate(tab: tab, to: url)
                 return .init(ok: true, text: "Went to \(url.absoluteString). Use `read` to see the page.")

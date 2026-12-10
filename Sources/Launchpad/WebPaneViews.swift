@@ -78,8 +78,63 @@ final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDele
     private(set) var downloadFailure: String?
     private var pendingTarget: [ObjectIdentifier: URL] = [:]
 
+    // MARK: Load results, so `goto` can say a page didn't load instead of reporting success.
+    private(set) var loadFailure: String?
+    private(set) var httpStatus: Int?
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        loadFailure = nil
+        httpStatus = nil
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { record(error) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { record(error) }
+
+    private func record(_ error: Error) {
+        let e = error as NSError
+        // A page that redirects or starts another load cancels the first; that isn't a failure. A download takes over the same way.
+        if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
+        if e.domain == "WebKitErrorDomain" && e.code == 102 { return }
+        loadFailure = Self.describe(e)
+        onChange?()
+    }
+
+    static func describe(_ e: NSError) -> String {
+        if e.domain == "WebKitErrorDomain", e.code == 103 { return "the browser doesn't allow that port." }
+        guard e.domain == NSURLErrorDomain else { return e.localizedDescription }
+        switch e.code {
+        case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed: return "that site's name wasn't found. Check the address."
+        case NSURLErrorCannotConnectToHost: return "couldn't connect to that site (nothing is answering there)."
+        case NSURLErrorTimedOut: return "the site took too long to answer."
+        case NSURLErrorNotConnectedToInternet: return "this Mac is offline."
+        case NSURLErrorNetworkConnectionLost: return "the connection dropped."
+        case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasBadDate,
+             NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid, NSURLErrorClientCertificateRejected:
+            return "the secure connection failed (\(e.localizedDescription))."
+        default: return e.localizedDescription
+        }
+    }
+
+    /// Why the last load didn't work, if it didn't: it failed outright, or the site answered an error page.
+    var loadProblem: String? {
+        if let loadFailure { return loadFailure }
+        if let httpStatus, httpStatus >= 400 { return "the site answered \(httpStatus). Use `read` to see what it says." }
+        return nil
+    }
+
+    /// Redirects and links go through the same address check as `goto`: nothing may reach the app's browser-control port, however it's
+    /// spelled or named. Only an address using that port is looked up.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard let url = navigationAction.request.url, url.port == SharedBrowser.defaultPort else { return .allow }
+        if await WebPaneService.checkURLResolved(url.absoluteString).url == nil {
+            loadFailure = "that address is the app's own browser-control port, which bots can't open."
+            return .cancel
+        }
+        return .allow
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if navigationResponse.isForMainFrame, let http = navigationResponse.response as? HTTPURLResponse { httpStatus = http.statusCode }
         let disposition = ((navigationResponse.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? "").lowercased()
         decisionHandler(disposition.hasPrefix("attachment") || !navigationResponse.canShowMIMEType ? .download : .allow)
     }
@@ -261,9 +316,11 @@ final class WebPaneCenter {
 enum WebPaneError: LocalizedError {
     case gone
     case dialog(String)
+    case load(String)
     var errorDescription: String? {
         switch self {
         case .gone: return "That tab is closed."
+        case .load(let why): return "The page didn't load: \(why)"
         case .dialog(let d): return "The page is showing a \(d). Answer it with `dialog` (kind accept or dismiss) first."
         }
     }
@@ -274,12 +331,18 @@ final class WebPaneHostAdapter: WebPaneHost, @unchecked Sendable {
     func openTab(url: URL) async throws -> String {
         let tab = await WebPaneCenter.shared.openTab(url: url)
         await tab.settle()
+        // A tab that couldn't load its first page is closed again, so a failed `open` doesn't leave an orphan nobody owns.
+        if let problem = await tab.loadProblem, await tab.loadFailure != nil {
+            await WebPaneCenter.shared.close(tab.id)
+            throw WebPaneError.load(problem)
+        }
         return tab.id
     }
     func navigate(tab: String, to url: URL) async throws {
         guard let t = await WebPaneCenter.shared.tab(tab) else { throw WebPaneError.gone }
         await t.webView.load(URLRequest(url: url))
         await t.settle()
+        if let problem = await t.loadProblem { throw WebPaneError.load(problem) }
     }
     func perform(tab: String, action: String, opts: [String: String], owner: BrowserOwner) async throws -> WebPaneResponse {
         try await WebPaneCenter.shared.perform(tab: tab, action: action, opts: opts, owner: owner)

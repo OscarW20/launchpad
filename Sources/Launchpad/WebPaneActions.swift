@@ -144,8 +144,10 @@ extension WebPaneCenter {
             return .init(ok: false, text: "ERR timeout: not there after \(seconds)s.")
         case "upload":
             let url = URL(fileURLWithPath: ((opts["path"] ?? "") as NSString).expandingTildeInPath).resolvingSymlinksInPath()
-            guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int, size <= 25 << 20 else {
-                return .init(ok: false, text: "ERR size: files over 25 MB can't be uploaded this way.")
+            // Unrestricted drops the 25 MB cap; 1 GB stays as a sanity limit because the file travels through the page as text.
+            let limit = WebPaneAccess.unrestricted ? 1 << 30 : 25 << 20
+            guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int, size <= limit else {
+                return .init(ok: false, text: "ERR size: files over \(WebPaneAccess.unrestricted ? "1 GB" : "25 MB") can't be uploaded this way.")
             }
             guard let data = try? Data(contentsOf: url) else { return .init(ok: false, text: "ERR read: couldn't read that file.") }
             return ok(try await run(Self.upload, in: id, arguments: ["ref": opts["ref"] ?? "", "b64": data.base64EncodedString(), "name": url.lastPathComponent, "mime": mimeType(for: url)]))

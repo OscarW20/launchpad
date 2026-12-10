@@ -2187,3 +2187,12 @@ From Tester's findings on the port block and `goto`.
 - **`goto` and `open` report failures:** the tab records navigation errors and the HTTP status. A failed load now returns "The page didn't load: <reason>" (site not found, nothing answering, timed out, secure connection failed, blocked port, or "the site answered 404") instead of "Went to …". A failed `open` closes its tab.
 - **Limit:** subresource requests (fetch, images) inside a page aren't covered; Chrome's own rejection of WebSocket connections from web pages is the backstop for the debug port. DNS rebinding between check and load isn't covered.
 - **Tests:** 8 new in `WebPaneAddressTests`; suite 880, 0 failures, 4 skips. A real WKWebView confirmed failed loads fire the delegate (-1003 for unknown host, WebKit 103 for a blocked port); the policy hook and bot-facing wording aren't tried live.
+
+## Unrestricted built-in browser switch (Frontend, 2026-12-10)
+
+Oscar asked for the built-in browser's limits to be opened up. One switch, Settings › Browser (experimental) › **Unrestricted built-in browser**, **on by default**.
+- **On:** `file:`, `data:`, `javascript:` and `about:` addresses open (file: with read access to its folder, javascript: run in the page); the app's browser-control port opens in any spelling; any file can be uploaded (no blocklist; the 25 MB cap becomes a 1 GB sanity limit because the file travels through the page); data: addresses can be up to 200,000 characters. `ftp:`, `mailto:` and junk still don't open.
+- **Off:** today's rules exactly (web pages only, control port refused by destination, upload blocklist, 25 MB).
+- **Not switchable:** each bot's tabs stay its own, and the lock and pinned-tab rules apply, either way. The switch is read on every request, so flipping it applies at once.
+- **Footer says** bots can then open files on this Mac and Chrome's control port and upload any file, so a page that tricks a bot could read key and password files or reach signed-in Chrome.
+- **Tests:** 7 new in `WebPaneUnrestrictedTests` (both states, live flip through the service, upload, ownership unaffected); suite 887, 0 failures, 4 skips. Not tried through a live bot turn (file: and javascript: loading in the pane especially).

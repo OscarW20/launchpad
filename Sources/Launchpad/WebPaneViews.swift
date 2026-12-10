@@ -3,6 +3,16 @@ import SwiftUI
 import WebKit
 import LaunchpadCore
 
+/// The Settings switch "Unrestricted built-in browser" (on by default). On: bots can open file:, data: and javascript: addresses and
+/// the app's browser-control port, and upload any file. Off: only web pages, no control port, and the upload blocklist and size cap.
+/// A bot's tabs stay its own either way.
+enum WebPaneAccess {
+    static var unrestricted: Bool {
+        get { UserDefaults.standard.object(forKey: "webPaneUnrestricted") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "webPaneUnrestricted") }
+    }
+}
+
 /// One tab in the built-in browser: a web view, plus what the tab strip shows about it.
 @MainActor
 final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
@@ -124,7 +134,7 @@ final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDele
     /// Redirects and links go through the same address check as `goto`: nothing may reach the app's browser-control port, however it's
     /// spelled or named. Only an address using that port is looked up.
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
-        guard let url = navigationAction.request.url, url.port == SharedBrowser.defaultPort else { return .allow }
+        guard !WebPaneAccess.unrestricted, let url = navigationAction.request.url, url.port == SharedBrowser.defaultPort else { return .allow }
         if await WebPaneService.checkURLResolved(url.absoluteString).url == nil {
             loadFailure = "that address is the app's own browser-control port, which bots can't open."
             return .cancel
@@ -165,6 +175,18 @@ final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDele
         onChange?()
     }
     func clearDownloadFailure() { downloadFailure = nil }
+
+    /// Opens an address the right way for its kind: a file: address needs read access to its folder, a javascript: address runs in the
+    /// page, anything else loads normally.
+    func load(_ url: URL) {
+        switch url.scheme?.lowercased() {
+        case "file": webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        case "javascript":
+            let source = String(url.absoluteString.dropFirst("javascript:".count)).removingPercentEncoding ?? ""
+            webView.evaluateJavaScript(source) { _, _ in }
+        default: webView.load(URLRequest(url: url))
+        }
+    }
 
     var title: String { webView.title ?? "" }
     var url: String { webView.url?.absoluteString ?? "" }
@@ -223,7 +245,7 @@ final class WebPaneCenter {
         broker = BrowserBroker(file: paths.launchpadData.appendingPathComponent("webpane-tabs.json"))
         dir = paths.approvalRequests.appendingPathComponent("webpane", isDirectory: true)
         let b = broker
-        service = WebPaneService(broker: b, host: adapter, authorize: WebPaneService.processTreeAuthorizer(broker: b, parentOf: PeerProcess.parent(of:)))
+        service = WebPaneService(broker: b, host: adapter, unrestricted: { WebPaneAccess.unrestricted }, authorize: WebPaneService.processTreeAuthorizer(broker: b, parentOf: PeerProcess.parent(of:)))
         // Tabs from an earlier run of the app are gone: the web views don't survive a restart.
         _ = broker.reconcile(liveTargets: [])
         if enabled { startPolling() }
@@ -282,7 +304,7 @@ final class WebPaneCenter {
         tab.onChange = { [weak self] in self?.revision += 1 }
         tabs.append(tab)
         selected = tab.id
-        if let url { tab.webView.load(URLRequest(url: url)) }
+        if let url { tab.load(url) }
         revision += 1
         return tab
     }
@@ -340,7 +362,7 @@ final class WebPaneHostAdapter: WebPaneHost, @unchecked Sendable {
     }
     func navigate(tab: String, to url: URL) async throws {
         guard let t = await WebPaneCenter.shared.tab(tab) else { throw WebPaneError.gone }
-        await t.webView.load(URLRequest(url: url))
+        await t.load(url)
         await t.settle()
         if let problem = await t.loadProblem { throw WebPaneError.load(problem) }
     }
@@ -503,10 +525,11 @@ struct WebPaneSettingsSection: View {
         let center = WebPaneCenter.shared
         Section {
             Toggle("Built-in browser", isOn: Binding(get: { center.enabled }, set: { center.enabled = $0 }))
+            Toggle("Unrestricted built-in browser", isOn: Binding(get: { WebPaneAccess.unrestricted }, set: { WebPaneAccess.unrestricted = $0 }))
         } header: {
             Text("Browser (experimental)")
         } footer: {
-            Text("A browser inside Launchpad that bots can drive through the Browser button, without Chrome. Each bot sees and drives only its own tabs, and sign-ins you do in it are kept between launches. It's a different engine from Chrome (Safari's), so some sites may behave differently. Off by default; the Chrome-based Browser app is unchanged.")
+            Text("A browser inside Launchpad that bots can drive through the Browser button, without Chrome. Each bot sees and drives only its own tabs, and sign-ins you do in it are kept between launches. It's a different engine from Chrome (Safari's), so some sites may behave differently. Off by default; the Chrome-based Browser app is unchanged.\n\nUnrestricted: bots can open files on this Mac (file: addresses) and Chrome's control port, and upload any file, so a page that tricks a bot could read your key and password files or reach your signed-in Chrome; switch it off to limit bots to web pages and a safer upload list.")
         }
     }
 }

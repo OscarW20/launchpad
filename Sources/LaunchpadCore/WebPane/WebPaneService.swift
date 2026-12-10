@@ -70,12 +70,14 @@ public final class WebPaneService: @unchecked Sendable {
 
     /// A file a bot may hand to a page's upload box: an absolute path to a regular file that isn't Launchpad's own data or a
     /// place secrets live. (A page can send it anywhere, so this is the same line the guard draws for reading.)
-    public static func checkUploadPath(_ raw: String, fileManager fm: FileManager = .default) -> String? {
+    /// `unrestricted` (the Settings switch): any file is fine, whatever it holds.
+    public static func checkUploadPath(_ raw: String, unrestricted: Bool = false, fileManager fm: FileManager = .default) -> String? {
         let path = (raw as NSString).expandingTildeInPath
         guard path.hasPrefix("/") else { return "Give the full path of the file, starting with /." }
         let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: resolved, isDirectory: &isDir), !isDir.boolValue else { return "There's no file at that path." }
+        if unrestricted { return nil }
         let parts = resolved.split(separator: "/").map(String.init)
         let secretFolders: Set<String> = [".launchpad", ".ssh", ".aws", ".gnupg", ".kube", ".docker", "Keychains", ".config", ".netrc"]
         if parts.contains(where: { secretFolders.contains($0) }) { return "That file is in a protected place, so it can't be uploaded." }
@@ -87,20 +89,26 @@ public final class WebPaneService: @unchecked Sendable {
     public static let maxTabsPerOwner = 8
     public static let maxTypedCharacters = 4000
     public static let maxURLLength = 2048
+    public static let maxUnrestrictedURLLength = 200_000
     public static let foreignTab = "Not found: that tab isn't yours (or it's closed). Use `tabs` to see yours."
 
     private let broker: BrowserBroker
     private let host: WebPaneHost
     private let authorize: @Sendable (WebPaneRequest) -> BrowserOwner?
+    /// The Settings switch "Unrestricted built-in browser": when on, file:, data: and javascript: addresses, the app's browser-control
+    /// port and any upload file are allowed. Read on every request, so flipping it applies at once. Tab ownership never depends on it.
+    private let unrestricted: @Sendable () -> Bool
 
     /// `authorize`: who is asking, from the request (nil = refused). Use `processTreeAuthorizer` in the app.
-    public init(broker: BrowserBroker, host: WebPaneHost, authorize: @escaping @Sendable (WebPaneRequest) -> BrowserOwner?) {
-        self.broker = broker; self.host = host; self.authorize = authorize
+    public init(broker: BrowserBroker, host: WebPaneHost, unrestricted: @escaping @Sendable () -> Bool = { false },
+                authorize: @escaping @Sendable (WebPaneRequest) -> BrowserOwner?) {
+        self.broker = broker; self.host = host; self.authorize = authorize; self.unrestricted = unrestricted
     }
 
     /// Token only (tests, and anywhere there's no process to check).
-    public convenience init(broker: BrowserBroker, host: WebPaneHost, ownerForToken: @escaping @Sendable (String) -> BrowserOwner?) {
-        self.init(broker: broker, host: host, authorize: { ownerForToken($0.token) })
+    public convenience init(broker: BrowserBroker, host: WebPaneHost, unrestricted: @escaping @Sendable () -> Bool = { false },
+                            ownerForToken: @escaping @Sendable (String) -> BrowserOwner?) {
+        self.init(broker: broker, host: host, unrestricted: unrestricted, authorize: { ownerForToken($0.token) })
     }
 
     /// The token must be one issued to a run, bound to that run's engine process (`BrowserBroker.bind`), and the tool process that
@@ -112,9 +120,19 @@ public final class WebPaneService: @unchecked Sendable {
     }
 
     /// Only web pages: no files, scripts, data pages, or the app's own browser-debugging port.
-    public static func checkURL(_ raw: String) -> (url: URL?, problem: String?) {
+    /// With `unrestricted`, file:, data:, javascript: and about: addresses are fine too (and long ones, for data: pages), and so is the
+    /// browser-control port.
+    public static func checkURL(_ raw: String, unrestricted: Bool = false) -> (url: URL?, problem: String?) {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty, s.count <= maxURLLength else { return (nil, "Give a web address (https://…), up to \(maxURLLength) characters.") }
+        let limit = unrestricted ? maxUnrestrictedURLLength : maxURLLength
+        guard !s.isEmpty, s.count <= limit else { return (nil, "Give a web address (https://…), up to \(limit) characters.") }
+        if unrestricted {
+            guard let u = URL(string: s) ?? URL(string: s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.union(.urlPathAllowed).union(CharacterSet(charactersIn: ":/?#[]@!$&'()*+,;=%"))) ?? ""),
+                  let scheme = u.scheme?.lowercased(), ["http", "https", "file", "data", "javascript", "about"].contains(scheme) else {
+                return (nil, "That isn't an address a browser can open (http, https, file, data, javascript or about).")
+            }
+            return (u, nil)
+        }
         guard let u = URL(string: s), let scheme = u.scheme?.lowercased(), ["http", "https"].contains(scheme), let host = u.host, !host.isEmpty else {
             return (nil, "Only http and https addresses can be opened.")
         }
@@ -202,8 +220,10 @@ public final class WebPaneService: @unchecked Sendable {
     /// `checkURL`, plus where the address really goes: the app's browser-control port is refused however the host is spelled or named
     /// (127.1, 0x7f000001, a decimal number, [::1], ::ffff:127.0.0.1, or a name that points at this machine). Only an address with that
     /// port is looked up. A name that doesn't resolve is let through (it can't load anyway).
-    public static func checkURLResolved(_ raw: String, resolve: @escaping @Sendable (String) -> [String] = WebPaneService.resolveAddresses) async -> (url: URL?, problem: String?) {
-        let first = checkURL(raw)
+    public static func checkURLResolved(_ raw: String, unrestricted: Bool = false,
+                                        resolve: @escaping @Sendable (String) -> [String] = WebPaneService.resolveAddresses) async -> (url: URL?, problem: String?) {
+        let first = checkURL(raw, unrestricted: unrestricted)
+        if unrestricted { return first }
         guard let url = first.url else { return first }
         guard url.port == SharedBrowser.defaultPort, let host = url.host else { return first }
         var addresses: [String] = []
@@ -239,7 +259,7 @@ public final class WebPaneService: @unchecked Sendable {
         case "upload":
             guard Self.validRef(opts["ref"]) != nil else { return .init(ok: false, text: "Give the ref of the file input or its button, from `read`.") }
             guard let path = opts["path"], !path.isEmpty else { return .init(ok: false, text: "Give `path`: the full path of the file.") }
-            if let problem = Self.checkUploadPath(path) { return .init(ok: false, text: problem) }
+            if let problem = Self.checkUploadPath(path, unrestricted: unrestricted()) { return .init(ok: false, text: problem) }
         case "scroll":
             if let ref = opts["ref"], !ref.isEmpty, Self.validRef(ref) == nil { return .init(ok: false, text: "That ref isn't valid. Use one from `read`, like e12.") }
         case "wait":
@@ -247,7 +267,7 @@ public final class WebPaneService: @unchecked Sendable {
         case "dialog":
             guard ["accept", "dismiss"].contains((opts["kind"] ?? "").lowercased()) else { return .init(ok: false, text: "Give `kind`: accept or dismiss (with `text` to answer a prompt).") }
         case "download":
-            if let u = opts["url"], !u.isEmpty { if let problem = await Self.checkURLResolved(u).problem { return .init(ok: false, text: problem) } }
+            if let u = opts["url"], !u.isEmpty { if let problem = await Self.checkURLResolved(u, unrestricted: unrestricted()).problem { return .init(ok: false, text: problem) } }
             else if Self.validRef(opts["ref"]) == nil { return .init(ok: false, text: "Give `url` to download, or the `ref` of a link or button that starts the download.") }
         default: break
         }
@@ -272,7 +292,7 @@ public final class WebPaneService: @unchecked Sendable {
             return .init(ok: true, text: lines.isEmpty ? "You have no tabs open. Use `open` with a url." : lines.joined(separator: "\n"))
         }
         if r.action == "open" {
-            let (url, problem) = await Self.checkURLResolved(r.url ?? "")
+            let (url, problem) = await Self.checkURLResolved(r.url ?? "", unrestricted: unrestricted())
             guard let url else { return .init(ok: false, text: problem ?? "Bad address.") }
             guard broker.tabs(of: owner).count < Self.maxTabsPerOwner else {
                 return .init(ok: false, text: "You have \(Self.maxTabsPerOwner) tabs open. Close one first.")
@@ -290,7 +310,7 @@ public final class WebPaneService: @unchecked Sendable {
         do {
             switch r.action {
             case "goto":
-                let (url, problem) = await Self.checkURLResolved(r.url ?? "")
+                let (url, problem) = await Self.checkURLResolved(r.url ?? "", unrestricted: unrestricted())
                 guard let url else { return .init(ok: false, text: problem ?? "Bad address.") }
                 try await host.navigate(tab: tab, to: url)
                 return .init(ok: true, text: "Went to \(url.absoluteString). Use `read` to see the page.")

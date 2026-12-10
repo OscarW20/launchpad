@@ -56,13 +56,55 @@ public struct CDPFilter {
         self.broker = broker
     }
 
-    /// Call once when the bot connects.
+    /// Call once when the bot connects. First asks Chrome which tabs are really there: the saved ledger can list tabs from before
+    /// Chrome or the app restarted, and a bot that "has" a tab that no longer exists would wait for a first page that never comes.
+    /// Dead ones are dropped; a bot with no live tab gets a blank one (Playwright waits for a first page).
     public mutating func start() -> Output {
         var out = Output()
-        if !broker.tabs(of: owner).isEmpty { ready = true; return out }
         let id = takeInternal()
         initId = id
-        out.toChrome.append(["id": id, "method": "Target.createTarget", "params": ["url": "about:blank"]])
+        starting = .listing
+        out.toChrome.append(["id": id, "method": "Target.getTargets"])
+        return out
+    }
+
+    private enum Starting { case listing, creating }
+    private var starting: Starting = .listing
+
+    /// The answer to the start-up request (listing, then possibly creating the first tab).
+    private mutating func finishStart(_ m: [String: Any]) -> Output {
+        var out = Output()
+        let result = m["result"] as? [String: Any] ?? [:]
+        switch starting {
+        case .listing:
+            let infos = result["targetInfos"] as? [[String: Any]] ?? []
+            let live = Set(infos.filter { $0["type"] as? String == "page" }.compactMap { $0["targetId"] as? String })
+            // Only if Chrome answered: a failed answer says nothing about which tabs exist.
+            if m["error"] == nil {
+                for t in broker.tabs(of: owner) where !live.contains(t.targetId) { broker.forget(t.targetId) }
+            }
+            if broker.tabs(of: owner).isEmpty {
+                let id = takeInternal()
+                initId = id
+                starting = .creating
+                out.toChrome.append(["id": id, "method": "Target.createTarget", "params": ["url": "about:blank"]])
+                return out
+            }
+        case .creating:
+            if let t = result["targetId"] as? String { broker.claim(t, for: owner) }
+        }
+        initId = nil
+        ready = true
+        let queued = held; held = []
+        for q in queued {
+            let o = fromClient(q)
+            out.toClient += o.toClient; out.toChrome += o.toChrome
+        }
+        let events = heldEvents; heldEvents = []
+        for e in events {
+            let o = fromChrome(e)
+            out.toClient += o.toClient; out.toChrome += o.toChrome
+        }
         return out
     }
 
@@ -104,16 +146,7 @@ public struct CDPFilter {
         var out = Output()
         if let id = m["id"] as? Int {
             if internalIds.remove(id) != nil {
-                if id == initId {
-                    initId = nil
-                    if let t = (m["result"] as? [String: Any])?["targetId"] as? String { broker.claim(t, for: owner) }
-                    ready = true
-                    let queued = held; held = []
-                    for q in queued {
-                        let o = fromClient(q)
-                        out.toClient += o.toClient; out.toChrome += o.toChrome
-                    }
-                }
+                if id == initId { return finishStart(m) }
                 return out
             }
             let request = pending.removeValue(forKey: id)

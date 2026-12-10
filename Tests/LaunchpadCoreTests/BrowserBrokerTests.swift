@@ -114,12 +114,12 @@ final class CDPFilterTests: XCTestCase {
         return m
     }
 
-    /// A connection that has finished its start-up (a first tab T_A was created and attached).
+    /// A connection that has finished its start-up (Chrome had no tab of this bot, so a first tab T_A was created and attached).
     func connected(_ owner: BrowserOwner, _ broker: BrowserBroker, tab: String, session: String) -> CDPFilter {
         var f = CDPFilter(owner: owner, broker: broker)
-        let start = f.start()
-        let id = start.toChrome[0]["id"] as! Int
-        _ = f.fromChrome(["id": id, "result": ["targetId": tab]])
+        let list = f.start()
+        let create = f.fromChrome(["id": list.toChrome[0]["id"] as! Int, "result": ["targetInfos": [[String: Any]]()]])
+        _ = f.fromChrome(["id": create.toChrome[0]["id"] as! Int, "result": ["targetId": tab]])
         _ = f.fromChrome(attached(tab, session: session))
         return f
     }
@@ -128,20 +128,55 @@ final class CDPFilterTests: XCTestCase {
         let broker = BrowserBroker()
         var f = CDPFilter(owner: a, broker: broker)
         let start = f.start()
-        XCTAssertEqual(start.toChrome.first?["method"] as? String, "Target.createTarget")
+        XCTAssertEqual(start.toChrome.first?["method"] as? String, "Target.getTargets", "asks which tabs really exist first")
         XCTAssertTrue(f.fromClient(["id": 1, "method": "Browser.getVersion"]).toChrome.isEmpty, "held until the first tab exists")
-        let id = start.toChrome[0]["id"] as! Int
-        let ready = f.fromChrome(["id": id, "result": ["targetId": "T_A"]])
+        let listed = f.fromChrome(["id": start.toChrome[0]["id"] as! Int, "result": ["targetInfos": [info("T_USER")]]])
+        XCTAssertEqual(listed.toChrome.first?["method"] as? String, "Target.createTarget", "none of its own: opens a blank one")
+        let ready = f.fromChrome(["id": listed.toChrome[0]["id"] as! Int, "result": ["targetId": "T_A"]])
         XCTAssertEqual(ready.toChrome.first?["method"] as? String, "Browser.getVersion")
-        XCTAssertTrue(ready.toClient.isEmpty, "Playwright never sees the internal reply")
+        XCTAssertTrue(ready.toClient.isEmpty, "Playwright never sees the internal replies")
         XCTAssertTrue(broker.isOwned("T_A", by: a))
     }
 
-    func testAnOwnerThatStillHasTabsDoesNotGetAnother() {
+    func testAnOwnerWhoseSavedTabIsStillInChromeKeepsItAndGetsNoNewOne() {
         let broker = BrowserBroker(); broker.claim("T1", for: a)
         var f = CDPFilter(owner: a, broker: broker)
-        XCTAssertTrue(f.start().toChrome.isEmpty)
+        let start = f.start()
+        let r = f.fromChrome(["id": start.toChrome[0]["id"] as! Int, "result": ["targetInfos": [info("T1")]]])
+        XCTAssertTrue(r.toChrome.isEmpty)
+        XCTAssertTrue(broker.isOwned("T1", by: a))
         XCTAssertEqual(f.fromClient(["id": 1, "method": "Browser.getVersion"]).toChrome.count, 1)
+    }
+
+    /// The bug behind "initializeServer: Timeout 30000ms": the saved ledger listed a tab from before Chrome restarted.
+    func testASavedTabThatChromeNoLongerHasIsDroppedAndTheBotStillGetsAFirstPage() {
+        let broker = BrowserBroker(); broker.claim("T_OLD", for: a); broker.claim("T_B", for: b)
+        var f = CDPFilter(owner: a, broker: broker)
+        let start = f.start()
+        let listed = f.fromChrome(["id": start.toChrome[0]["id"] as! Int, "result": ["targetInfos": [info("T_B")]]])
+        XCTAssertNil(broker.owner(ofTab: "T_OLD"), "the dead tab is forgotten")
+        XCTAssertTrue(broker.isOwned("T_B", by: b), "someone else's tab is left alone")
+        XCTAssertEqual(listed.toChrome.first?["method"] as? String, "Target.createTarget")
+        _ = f.fromChrome(["id": listed.toChrome[0]["id"] as! Int, "result": ["targetId": "T_NEW"]])
+        XCTAssertEqual(broker.tabs(of: a).map(\.targetId), ["T_NEW"])
+    }
+
+    func testAFailedListingDropsNothing() {
+        let broker = BrowserBroker(); broker.claim("T1", for: a)
+        var f = CDPFilter(owner: a, broker: broker)
+        let start = f.start()
+        _ = f.fromChrome(["id": start.toChrome[0]["id"] as! Int, "error": ["code": -1, "message": "busy"]])
+        XCTAssertTrue(broker.isOwned("T1", by: a))
+    }
+
+    /// Tester's case: a new page is announced while the bot's own createTarget is waiting, right after start-up.
+    func testAPageAnnouncedAtStartUpAndAClientCreateRightAfterBothArrive() {
+        let broker = BrowserBroker()
+        var f = connected(a, broker, tab: "T_A", session: "SA")
+        _ = f.fromClient(["id": 5, "method": "Target.createTarget", "params": ["url": "about:blank"]])
+        XCTAssertTrue(f.fromChrome(attached("T_N2", session: "S2")).toClient.isEmpty)
+        let r = f.fromChrome(["id": 5, "result": ["targetId": "T_N2"]])
+        XCTAssertEqual(r.toClient.count, 2); XCTAssertTrue(broker.isOwned("T_N2", by: a))
     }
 
     func testOtherBotsTabsAreHiddenAndDetached() {

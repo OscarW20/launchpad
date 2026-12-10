@@ -2131,3 +2131,12 @@ App side of Backend's tab broker (9bb2fab).
 - `WebPaneService`: the tab rules reused from the Chrome broker via a separate `BrowserBroker`: own tabs only (foreign = "not found"), sign-in lock, pinned tabs, http(s) only (no file/data/javascript or Chrome's debug port), 8 tabs per owner, ref and text limits. `WebPaneHost` protocol for the pane to implement.
 - Bridge (`WebPaneIPC`) between the bot's tool process and the app (request/response files), and the `webpane` tool in `launchpad-chat`, listed only when `ChatToolsConfig.webPane` (dir + token both set); off by default.
 - Tests: 10 new (`WebPaneTests`: own-tab flow, two bots isolated, lock/pins/unknown token, URL policy, limits, tab closed by hand, bridge round trip, timeout, off-by-default, scripts send nothing out); the tool-list test now excludes `webpane`. Not tested: WKWebView itself, sign-ins, restart persistence.
+
+## Built-in browser pane, spike (Frontend, 2026-12-10)
+
+WKWebView side of Backend's `WebPane` Core (e69e125). Off by default (Settings › Browser (experimental)).
+- **`WebPaneViews.swift`:** `WebPaneCenter` (tabs, bridge poller every 200 ms while on, per-run tokens on a separate `webpane-tabs.json` ledger), `WebPaneHostAdapter` (implements `WebPaneHost`), the pane (tab strip showing each tab's owning bot, address bar, back/forward), header "Browser" button and the Settings switch. Persistent website store, so sign-ins are kept.
+- **Wiring:** `ChatToolsRun` carries `webPaneDir`/`webPaneToken` (Core); `prepareRun` issues the token only while the setting is on; revoked when the reply ends.
+- **Checked outside the app:** a real WKWebView ran the read, type and click scripts against a local page (`workspace/browser-spike/wk-world-check.swift`): refs, typing and the click's effect all worked in `.page`.
+- **Not checked:** the pane and tool in the running app, real-site sign-ins, restart persistence, two bots at once. Write-up: `workspace/browser-spike.md` (recommendation: keep off by default, try alongside Chrome).
+- **Tests:** suite 851, 0 failures, 4 skips (no new tests; macOS-only code).

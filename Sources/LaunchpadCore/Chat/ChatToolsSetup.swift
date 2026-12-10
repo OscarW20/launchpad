@@ -58,6 +58,9 @@ public struct ChatToolsRun: Sendable {
     /// Seconds before a plan starts by itself (0 = waits for your OK).
     public let planWait: Int
     public let paths: LaunchpadPaths
+    /// The built-in browser's bridge folder and this run's secret, set by the app only while that browser is switched on.
+    public var webPaneDir: String?
+    public var webPaneToken: String?
 
     public init(runId: String, chat: ChatMeta, bot: Bot, planWait: Int = 0, paths: LaunchpadPaths) {
         self.runId = runId
@@ -74,7 +77,8 @@ public struct ChatToolsRun: Sendable {
     public var config: ChatToolsConfig {
         ChatToolsConfig(actionsFile: actionsFile.path, planAnswerFile: planAnswerFile.path, planWait: planWait,
                         claimsFile: paths.appClaimsFile.path, botName: bot.name, botId: bot.id,
-                        routinesFile: paths.routinesFile.path, routineTarget: routineTarget, simulator: Self.wantsSimulator(bot))
+                        routinesFile: paths.routinesFile.path, routineTarget: routineTarget, simulator: Self.wantsSimulator(bot),
+                        webPaneDir: webPaneDir, webPaneToken: webPaneToken)
     }
 
     /// The simulator tool's schema is about 460 tokens on every turn, so only bots that test or build phone apps get it.

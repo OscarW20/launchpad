@@ -127,6 +127,10 @@ struct RootView: View {
                         Rectangle().fill(Theme.line).frame(width: 1)
                         SimulatorPane(chatId: id)
                     }
+                    if WebPaneCenter.shared.enabled && WebPaneCenter.shared.paneOpen {
+                        Rectangle().fill(Theme.line).frame(width: 1)
+                        WebPanePane()
+                    }
                 }
             } else {
                 EmptyDetail(

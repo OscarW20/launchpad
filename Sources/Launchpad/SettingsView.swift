@@ -151,6 +151,8 @@ struct SettingsView: View {
 
             TicketSettingsSection()
 
+            WebPaneSettingsSection()
+
             ComputerUseSection()
 
             Section {

@@ -1,0 +1,329 @@
+#if os(macOS)
+import SwiftUI
+import WebKit
+import LaunchpadCore
+
+/// One tab in the built-in browser: a web view, plus what the tab strip shows about it.
+@MainActor
+final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate {
+    let id: String
+    let webView: WKWebView
+    private var observers: [NSKeyValueObservation] = []
+    var onChange: (() -> Void)?
+
+    init(id: String, dataStore: WKWebsiteDataStore) {
+        self.id = id
+        let config = WKWebViewConfiguration()
+        // The default store is saved on disk, so sign-ins survive a restart (and are shared by every tab).
+        config.websiteDataStore = dataStore
+        webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
+        super.init()
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        observers = [
+            webView.observe(\.title) { [weak self] _, _ in MainActor.assumeIsolated { self?.onChange?() } },
+            webView.observe(\.url) { [weak self] _, _ in MainActor.assumeIsolated { self?.onChange?() } },
+            webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { self?.onChange?() } },
+        ]
+    }
+
+    var title: String { webView.title ?? "" }
+    var url: String { webView.url?.absoluteString ?? "" }
+
+    /// A page that wants a new window opens in this tab instead (a bot owns one tab at a time).
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = navigationAction.request.url, url.scheme == "https" { webView.load(URLRequest(url: url)) }
+        return nil
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+
+    /// Waits for the page to finish loading (at most `seconds`).
+    func settle(seconds: Double = 30) async {
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        let deadline = Date().addingTimeInterval(seconds)
+        while webView.isLoading, Date() < deadline { try? await Task.sleep(nanoseconds: 100_000_000) }
+    }
+}
+
+/// The app's own browser, a pane beside the chat (experimental, off by default). Bots use it through the `webpane` tool, which
+/// goes through `WebPaneService`: a bot sees and drives only its own tabs. Tabs share one saved website store, so a sign-in you
+/// do here stays after a restart.
+@MainActor
+@Observable
+final class WebPaneCenter {
+    static let shared = WebPaneCenter()
+
+    /// Switched on in Settings. Off: the tool isn't offered to bots and nothing here runs.
+    var enabled: Bool = UserDefaults.standard.bool(forKey: "builtInBrowser") {
+        didSet {
+            UserDefaults.standard.set(enabled, forKey: "builtInBrowser")
+            if enabled { startPolling() } else { stopPolling(); paneOpen = false }
+        }
+    }
+    var paneOpen = false
+    private(set) var tabs: [WebTab] = []
+    var selected: String?
+    /// Bumped when a tab's title or address changes, so the strip refreshes.
+    private(set) var revision = 0
+
+    private(set) var broker = BrowserBroker()
+    private var dir: URL?
+    private var service: WebPaneService?
+    private var poller: Task<Void, Never>?
+    private var inFlight: Set<String> = []
+    private var configured = false
+    private let adapter = WebPaneHostAdapter()
+
+    func configure(paths: LaunchpadPaths) {
+        guard !configured else { return }
+        configured = true
+        broker = BrowserBroker(file: paths.launchpadData.appendingPathComponent("webpane-tabs.json"))
+        dir = paths.approvalRequests.appendingPathComponent("webpane", isDirectory: true)
+        let b = broker
+        service = WebPaneService(broker: b, host: adapter, ownerForToken: { b.owner(forToken: $0) })
+        // Tabs from an earlier run of the app are gone: the web views don't survive a restart.
+        _ = broker.reconcile(liveTargets: [])
+        if enabled { startPolling() }
+    }
+
+    /// The bridge folder and a secret for one run of `owner`; nil while the browser is off.
+    func issue(owner: BrowserOwner, paths: LaunchpadPaths) -> (dir: String, token: String)? {
+        guard enabled else { return nil }
+        configure(paths: paths)
+        guard let dir else { return nil }
+        try? FileManager.default.createDirectory(at: dir.appendingPathComponent("requests", isDirectory: true), withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: dir.appendingPathComponent("responses", isDirectory: true), withIntermediateDirectories: true)
+        return (dir.path, broker.issueToken(for: owner))
+    }
+
+    func revoke(token: String) { broker.revoke(token: token) }
+
+    // MARK: Bridge
+
+    private func startPolling() {
+        guard poller == nil, dir != nil else { return }
+        poller = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.pump()
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+        }
+    }
+
+    private func stopPolling() {
+        poller?.cancel()
+        poller = nil
+    }
+
+    private func pump() {
+        guard let dir, let service else { return }
+        for request in WebPaneIPC.pending(in: dir) where !inFlight.contains(request.id) {
+            inFlight.insert(request.id)
+            Task { [weak self] in
+                let response = await service.handle(request)
+                WebPaneIPC.respond(to: request, with: response, in: dir)
+                self?.inFlight.remove(request.id)
+            }
+        }
+    }
+
+    // MARK: Tabs (the host side; `WebPaneService` has already checked who may do what)
+
+    func tab(_ id: String) -> WebTab? { tabs.first { $0.id == id } }
+
+    func openTab(url: URL?) -> WebTab {
+        let tab = WebTab(id: "wk-" + UUID().uuidString.lowercased(), dataStore: .default())
+        tab.onChange = { [weak self] in self?.revision += 1 }
+        tabs.append(tab)
+        selected = tab.id
+        if let url { tab.webView.load(URLRequest(url: url)) }
+        revision += 1
+        return tab
+    }
+
+    func close(_ id: String) {
+        guard let t = tab(id) else { return }
+        t.webView.stopLoading()
+        tabs.removeAll { $0.id == id }
+        broker.forget(id)
+        if selected == id { selected = tabs.last?.id }
+        revision += 1
+    }
+
+    func run(_ script: String, in id: String, arguments: [String: Any] = [:]) async throws -> String {
+        guard let t = tab(id) else { throw WebPaneError.gone }
+        // `.page`, the page's own world: the default isolated one can't see the page's elements the way the scripts expect.
+        let value = try await t.webView.callAsyncJavaScript(script, arguments: arguments, in: nil, contentWorld: .page)
+        return (value as? String) ?? ""
+    }
+
+    func snapshot(_ id: String) async throws -> Data {
+        guard let t = tab(id) else { throw WebPaneError.gone }
+        let image = try await t.webView.takeSnapshot(configuration: WKSnapshotConfiguration())
+        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { throw WebPaneError.gone }
+        return png
+    }
+}
+
+enum WebPaneError: LocalizedError {
+    case gone
+    var errorDescription: String? { "That tab is closed." }
+}
+
+/// The bridge between `WebPaneService` (which runs anywhere) and the main-actor center.
+final class WebPaneHostAdapter: WebPaneHost, @unchecked Sendable {
+    func openTab(url: URL) async throws -> String {
+        let tab = await WebPaneCenter.shared.openTab(url: url)
+        await tab.settle()
+        return tab.id
+    }
+    func navigate(tab: String, to url: URL) async throws {
+        guard let t = await WebPaneCenter.shared.tab(tab) else { throw WebPaneError.gone }
+        await t.webView.load(URLRequest(url: url))
+        await t.settle()
+    }
+    func readPage(tab: String) async throws -> String { try await WebPaneCenter.shared.run(WebPaneScripts.read, in: tab) }
+    func click(tab: String, ref: String) async throws -> String {
+        let out = try await WebPaneCenter.shared.run(WebPaneScripts.click, in: tab, arguments: ["ref": ref])
+        if let t = await WebPaneCenter.shared.tab(tab) { await t.settle(seconds: 5) }
+        return out
+    }
+    func type(tab: String, ref: String, text: String, submit: Bool) async throws -> String {
+        let out = try await WebPaneCenter.shared.run(WebPaneScripts.type, in: tab, arguments: ["ref": ref, "text": text, "submit": submit])
+        if submit, let t = await WebPaneCenter.shared.tab(tab) { await t.settle(seconds: 5) }
+        return out
+    }
+    func screenshot(tab: String) async throws -> Data { try await WebPaneCenter.shared.snapshot(tab) }
+    func closeTab(_ tab: String) async { await WebPaneCenter.shared.close(tab) }
+    func tabExists(_ tab: String) async -> Bool { await WebPaneCenter.shared.tab(tab) != nil }
+    func info(tab: String) async -> (title: String, url: String) {
+        guard let t = await WebPaneCenter.shared.tab(tab) else { return ("", "") }
+        return await (t.title, t.url)
+    }
+}
+
+// MARK: - Views
+
+struct WebPaneToggle: View {
+    var body: some View {
+        let center = WebPaneCenter.shared
+        if center.enabled {
+            Button { center.paneOpen.toggle() } label: { Label("Browser", systemImage: center.paneOpen ? "globe.badge.chevron.backward" : "globe") }
+                .buttonStyle(CircleButtonStyle())
+                .help(center.paneOpen ? "Hide the built-in browser" : "Show the built-in browser beside the chat")
+        }
+    }
+}
+
+/// The pane: a tab strip (each tab says which bot owns it), an address bar, and the page.
+struct WebPanePane: View {
+    @Environment(AppModel.self) private var model
+    @State private var address = ""
+
+    var body: some View {
+        let center = WebPaneCenter.shared
+        let _ = center.revision
+        VStack(spacing: 0) {
+            strip(center)
+            Divider()
+            HStack(spacing: 6) {
+                Button { center.tab(center.selected ?? "")?.webView.goBack() } label: { Image(systemName: "chevron.left") }
+                Button { center.tab(center.selected ?? "")?.webView.goForward() } label: { Image(systemName: "chevron.right") }
+                TextField("Address", text: $address, prompt: Text("https://…"))
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { go(center) }
+            }
+            .buttonStyle(.borderless)
+            .padding(8)
+            Divider()
+            if let id = center.selected, let tab = center.tab(id) {
+                WebViewHost(webView: tab.webView).id(id)
+            } else {
+                EmptyDetail(symbol: "globe", title: "No tabs open",
+                            message: "Bots open their own tabs here. You can open one too.")
+            }
+        }
+        .frame(width: 520)
+        .background(Theme.panelSolid)
+        .onChange(of: center.selected) { _, _ in address = center.tab(center.selected ?? "")?.url ?? "" }
+        .onChange(of: center.revision) { _, _ in
+            // Follows the page while you aren't typing in the bar.
+            if let t = center.tab(center.selected ?? ""), !t.url.isEmpty, t.url != address, !t.webView.isLoading { address = t.url }
+        }
+    }
+
+    private func strip(_ center: WebPaneCenter) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(center.tabs, id: \.id) { tab in
+                    let owner = center.broker.owner(ofTab: tab.id)
+                    let name = owner.flatMap { model.bot($0.botId)?.name } ?? "You"
+                    HStack(spacing: 6) {
+                        Button { center.selected = tab.id } label: {
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(tab.title.isEmpty ? (tab.url.isEmpty ? "New tab" : tab.url) : tab.title)
+                                    .font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                                Text(name).font(.system(size: 10)).foregroundStyle(Theme.secondary)
+                            }
+                            .frame(maxWidth: 130, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                        Button { center.close(tab.id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+                            .buttonStyle(.plain)
+                            .help("Close this tab")
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(center.selected == tab.id ? Theme.accentSoft : Theme.card))
+                }
+                Button { _ = center.openTab(url: nil) } label: { Image(systemName: "plus") }
+                    .buttonStyle(.borderless)
+                    .help("New tab")
+            }
+            .padding(8)
+        }
+    }
+
+    private func go(_ center: WebPaneCenter) {
+        var text = address.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return }
+        if !text.contains("://") { text = "https://" + text }
+        guard let url = URL(string: text), url.scheme == "https" || url.scheme == "http" else { return }
+        let tab = center.tab(center.selected ?? "") ?? center.openTab(url: nil)
+        tab.webView.load(URLRequest(url: url))
+    }
+}
+
+/// Shows one tab's web view.
+private struct WebViewHost: NSViewRepresentable {
+    let webView: WKWebView
+    func makeNSView(context: Context) -> NSView {
+        let box = NSView()
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(webView)
+        NSLayoutConstraint.activate([
+            webView.leadingAnchor.constraint(equalTo: box.leadingAnchor), webView.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            webView.topAnchor.constraint(equalTo: box.topAnchor), webView.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+        ])
+        return box
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+/// Settings › the built-in browser switch.
+struct WebPaneSettingsSection: View {
+    var body: some View {
+        let center = WebPaneCenter.shared
+        Section {
+            Toggle("Built-in browser", isOn: Binding(get: { center.enabled }, set: { center.enabled = $0 }))
+        } header: {
+            Text("Browser (experimental)")
+        } footer: {
+            Text("A browser inside Launchpad that bots can drive through the Browser button, without Chrome. Each bot sees and drives only its own tabs, and sign-ins you do in it are kept between launches. It's a different engine from Chrome (Safari's), so some sites may behave differently. Off by default; the Chrome-based Browser app is unchanged.")
+        }
+    }
+}
+#endif

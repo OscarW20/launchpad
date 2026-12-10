@@ -100,6 +100,8 @@ struct RunSetup {
     /// Who this reply is for in the shared browser (it sees only its own tabs), and its secret address token.
     var browserOwner: BrowserOwner?
     var browserToken: String?
+    /// The built-in browser's secret for this reply (nil when that browser is off).
+    var webPaneToken: String?
     /// Why the bot mustn't run (shown instead of a reply).
     var refusal: String?
     /// The launchpad-chat server for this reply (nil when it isn't bundled, or for local models).
@@ -1395,7 +1397,13 @@ final class AppModel {
         }
 
         if chatTools {
-            let tools = ChatToolsRun(runId: runId, chat: chat, bot: bot, planWait: planWait, paths: paths)
+            var tools = ChatToolsRun(runId: runId, chat: chat, bot: bot, planWait: planWait, paths: paths)
+            // The built-in browser (off unless switched on in Settings): this reply gets its own secret, and only its own tabs.
+            if let pane = WebPaneCenter.shared.issue(owner: BrowserOwner(botId: bot.id, scope: chat.kind == .group ? (chat.groupId ?? "") : ""), paths: paths) {
+                tools.webPaneDir = pane.dir
+                tools.webPaneToken = pane.token
+                setup.webPaneToken = pane.token
+            }
             if let exe = ChatToolsSetup.executable(nextTo: Bundle.main.executableURL), (try? tools.prepare()) != nil {
                 o.connectors.append(tools.connector(executable: exe))
                 setup.tools = tools
@@ -1718,6 +1726,7 @@ final class AppModel {
         if let reader { pollChatActions(reader, chatId: chatId, runId: runId, botId: botId, messageId: messageId) }
         if let token = setup.gatewayToken { SiteGateway.shared.revoke(token) }
         if let token = setup.browserToken { SharedBrowserHost.shared.revoke(token: token) }
+        if let token = setup.webPaneToken { WebPaneCenter.shared.revoke(token: token) }
 
         let run = live[chatId]?.first { $0.id == runId } ?? start
         if !isSide {

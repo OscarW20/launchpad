@@ -79,6 +79,28 @@ final class SharedBrowserHost {
     }
 
     /// Hides a tab from every bot; the tab stays open for you.
+    /// Opens `url` in the shared Chrome as a tab of your own (no bot owns it), starting Chrome if needed, and brings it forward.
+    /// For sign-ins that need a passkey, which the built-in browser can't do. Returns false if Chrome isn't available.
+    func openForUser(_ url: URL, paths: LaunchpadPaths) async -> Bool {
+        configure(paths: paths)
+        if !(ready && Self.answers(port: port)) {
+            ready = false
+            start(paths: paths)
+            for _ in 0..<SharedBrowser.polls(seconds: 30) {
+                if ready, Self.answers(port: port) { break }
+                if !starting && !ready { return false }
+                try? await Task.sleep(nanoseconds: UInt64(SharedBrowser.pollSeconds * 1_000_000_000))
+            }
+        }
+        guard ready, let endpoint = URL(string: SharedBrowser.endpoint(port: port) + "/json/new?" + url.absoluteString) else { return false }
+        var req = URLRequest(url: endpoint)
+        req.httpMethod = "PUT"
+        req.timeoutInterval = 5
+        guard let (_, response) = try? await URLSession.shared.data(for: req), (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
+        _ = NSRunningApplication.runningApplications(withBundleIdentifier: "com.google.Chrome").first?.activate()
+        return true
+    }
+
     func release(_ targetId: String) { broker.forget(targetId); changes += 1 }
 
     func bringToFront(_ targetId: String) async {

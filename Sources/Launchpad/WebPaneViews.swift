@@ -189,7 +189,16 @@ final class WebPaneHostAdapter: WebPaneHost, @unchecked Sendable {
         await t.webView.load(URLRequest(url: url))
         await t.settle()
     }
-    func readPage(tab: String) async throws -> String { try await WebPaneCenter.shared.run(WebPaneScripts.read, in: tab) }
+    func readPage(tab: String) async throws -> String {
+        let text = try await WebPaneCenter.shared.run(WebPaneScripts.read, in: tab)
+        // This browser can't do passkeys (Apple only allows them in approved browsers), so say so rather than let a bot loop on a
+        // sign-in that can't finish. A word match, so it can be wrong; the bot is told to ask, not to give up.
+        let lower = text.lowercased()
+        if lower.contains("passkey") || lower.contains("security key") || lower.contains("webauthn") {
+            return text + "\n\nNote: this sign-in may need a passkey, which the built-in browser can't use. Ask the user to press \"Open in Chrome\" in the browser panel and sign in there."
+        }
+        return text
+    }
     func click(tab: String, ref: String) async throws -> String {
         let out = try await WebPaneCenter.shared.run(WebPaneScripts.click, in: tab, arguments: ["ref": ref])
         if let t = await WebPaneCenter.shared.tab(tab) { await t.settle(seconds: 5) }
@@ -239,6 +248,10 @@ struct WebPanePane: View {
                 TextField("Address", text: $address, prompt: Text("https://…"))
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { go(center) }
+                Button { openInChrome(center) } label: { Label("Open in Chrome", systemImage: "arrow.up.forward.app") }
+                    .labelStyle(.iconOnly)
+                    .disabled(URL(string: center.tab(center.selected ?? "")?.url ?? "")?.scheme != "https")
+                    .help("Open this page in Chrome (the browser the bots share). Use it for sign-ins that need a passkey, like Stripe: this browser can't use passkeys.")
             }
             .buttonStyle(.borderless)
             .padding(8)
@@ -287,6 +300,16 @@ struct WebPanePane: View {
                     .help("New tab")
             }
             .padding(8)
+        }
+    }
+
+    private func openInChrome(_ center: WebPaneCenter) {
+        guard let url = URL(string: center.tab(center.selected ?? "")?.url ?? ""), url.scheme == "https" else { return }
+        let paths = model.paths
+        Task {
+            if await !SharedBrowserHost.shared.openForUser(url, paths: paths) {
+                model.alertMessage = "Couldn't open Chrome. Is Google Chrome (or Chromium, Brave or Edge) installed?"
+            }
         }
     }
 

@@ -2153,3 +2153,10 @@ WKWebView side of Backend's `WebPane` Core (e69e125). Off by default (Settings â
 - Cause: `AppModel` put the run's pane token on `setup.options`, which `setup.options = o` replaced a few lines later. The engine invocation never carried the token, so `onProcessStart` never bound it to the engine's process, and the process-tree check refused every request (`notBoundYet`).
 - Fix: set the token on `o` so it survives into the invocation.
 - Tests: no new test (app-side wiring in `AppModel`); full suite run. Untested live until Oscar updates.
+
+## Open in Chrome from the built-in browser (Frontend, 2026-12-10)
+
+Passkey sign-ins (Stripe) can't work in WKWebView: Apple only allows WebAuthn there with a restricted entitlement for approved browsers (forum reports, see `workspace/browser-spike.md`).
+- **Open in Chrome:** button in the pane's address bar opens the selected tab's https URL in the shared Chrome (`SharedBrowserHost.openForUser`, starts Chrome if needed, brings it forward). The tab belongs to no bot, so it's yours; the Chrome profile keeps the sign-in for bots.
+- **Bot hint:** a `webpane` read whose text mentions passkey, security key or WebAuthn gets a note telling the bot to ask the user to press Open in Chrome. A word match, so it can be wrong.
+- **Tests:** suite 853, 0 failures, 4 skips. Not tried in the running app.

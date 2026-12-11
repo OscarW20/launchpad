@@ -298,7 +298,10 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     public var status: MessageStatus
     public var failure: RunFailure?
     public var createdAt: Date
+    /// What this reply cost: the engine's reported total minus what the session had already reported (see `CostTracker`).
     public var costUSD: Double?
+    /// The total the engine reported with this reply, as it came. Claude's `total_cost_usd` can be the whole session's running total.
+    public var costTotalUSD: Double?
     /// An Approve / Decline card the bot asked for.
     public var approval: ApprovalRequest?
     /// For notices that offer a next step (e.g. "Keep going" after the hand-off limit).

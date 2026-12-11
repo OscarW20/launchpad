@@ -1693,7 +1693,9 @@ final class AppModel {
         let handle = runner.run(invocation)
         handles[runId] = handle
         runChats[runId] = chatId
-        var start = LiveRun(id: runId, botId: bot.id, builder: MessageBuilder(botId: bot.id))
+        // Claude's cost figure can be the session's running total, so a reply's cost is measured against this bot's previous reply here.
+        let priorTotal = isSide ? nil : messages(for: chatId).last(where: { $0.role == .bot && $0.botId == bot.id && $0.costTotalUSD != nil })?.costTotalUSD
+        var start = LiveRun(id: runId, botId: bot.id, builder: MessageBuilder(botId: bot.id, priorCostTotal: priorTotal))
         start.isSide = isSide
         start.tools = setup.tools
         live[chatId, default: []].append(start)
@@ -1719,7 +1721,7 @@ final class AppModel {
         for await event in handle.events {
             switch event {
             case .usage(let report): usage = usageStore.record(report)
-            case .cost(let usd): usage = usageStore.recordCost(usd)
+            case .cost(let usd): usage = usageStore.recordCost(CostTracker.reply(total: usd, prior: priorTotal))
             default: break
             }
             if let i = live[chatId]?.firstIndex(where: { $0.id == runId }) {

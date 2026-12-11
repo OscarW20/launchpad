@@ -103,3 +103,17 @@ final class MessageBuilderTests: XCTestCase {
         XCTAssertEqual(b.message.text, "First.\n\nSecond.")
     }
 }
+
+final class CostTrackerTests: XCTestCase {
+    func testAResumedSessionsRunningTotalBecomesThisRepliesCost() {
+        XCTAssertEqual(CostTracker.reply(total: 91.4, prior: 90.0), 1.4, accuracy: 0.0001)
+        XCTAssertEqual(CostTracker.reply(total: 0.3, prior: nil), 0.3)
+        XCTAssertEqual(CostTracker.reply(total: 0.3, prior: 90), 0.3, "a lower total is a fresh session or a per-reply figure")
+        var b = MessageBuilder(botId: "x", priorCostTotal: 149.8)
+        b.apply(.cost(150.3))
+        XCTAssertEqual(b.message.costUSD ?? 0, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(b.message.costTotalUSD, 150.3)
+        var old = MessageBuilder(botId: "x"); old.apply(.cost(2))
+        XCTAssertEqual(old.message.costUSD, 2)
+    }
+}

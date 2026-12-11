@@ -2227,3 +2227,8 @@ A live view of the app's Chrome beside the chat, like the simulator pane. Off by
 - Cause: read-only bots pre-approve WebSearch/WebFetch, but edit-workspace bots didn't. A headless run can't show Claude Code's "Allow" prompt, and the guard had no objection, so no Launchpad card was made either: a silent refusal.
 - Fix: `--allowedTools` for edit-workspace runs now always includes WebSearch and WebFetch. The guard still runs on them.
 - Tests: existing argument test updated; full suite run. Not tried live until Oscar updates.
+
+## 2026-12-11: Cost label is per reply; built-in browser reads are smaller
+- Cost: Claude's `total_cost_usd` seems to be the session's running total on resumed sessions (≈ $91, ≈ $149 on single replies). A reply's cost is now total minus the same bot's previous total in that chat (`CostTracker`); a lower total is a fresh session and is taken as is. Raw total kept in `costTotalUSD`; today's cost counter uses the per-reply figure. Not confirmed on a live paid run. Older messages keep their old label.
+- Browser tokens: measured in `workspace/token-browser.md`. `webpane` read lists 80 controls (was all) and cuts text at 12,000 chars (was 24,000); `max_refs`/`selector` reach the rest. Playwright's own replies are already small (the page goes to a file); snapshot-mode none saves almost nothing, so left on.
+- Tests: 2 new (`CostTrackerTests`, `WebPaneReadCapTests`). 903 tests, 0 failures.

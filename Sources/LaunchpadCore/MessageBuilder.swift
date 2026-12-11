@@ -11,8 +11,11 @@ public struct MessageBuilder: Sendable {
     /// Compactions the engine did during this run, for a notice in the chat.
     public private(set) var compactions: [ContextCompaction] = []
     private var lastWasStep = false
+    private let priorCostTotal: Double?
 
-    public init(botId: String?) {
+    /// `priorCostTotal`: the total the previous reply of this bot in this chat reported (`ChatMessage.costTotalUSD`).
+    public init(botId: String?, priorCostTotal: Double? = nil) {
+        self.priorCostTotal = priorCostTotal
         message = ChatMessage(role: .bot, botId: botId, status: .streaming)
     }
 
@@ -55,7 +58,8 @@ public struct MessageBuilder: Sendable {
             }
 
         case .cost(let usd):
-            message.costUSD = usd
+            message.costTotalUSD = usd
+            message.costUSD = CostTracker.reply(total: usd, prior: priorCostTotal)
 
         case .usage:
             break
@@ -106,5 +110,15 @@ public struct MessageBuilder: Sendable {
         for i in message.steps.indices where message.steps[i].status == .running {
             message.steps[i].status = status
         }
+    }
+}
+
+/// Claude Code reports `total_cost_usd` with each result, and for a resumed session that can be the session's running total rather than
+/// this reply's cost, which is how one reply came to show ≈ $149. A reply's cost is the total minus the previous total of the same session;
+/// a total that is lower than the previous one means a fresh session (or a per-reply figure), so it is taken as is.
+public enum CostTracker {
+    public static func reply(total: Double, prior: Double?) -> Double {
+        guard let prior, total >= prior else { return total }
+        return total - prior
     }
 }

@@ -99,7 +99,7 @@ extension WebPaneCenter {
 
         switch action {
         case "read":
-            let text = try await run(WebPaneScripts.read, in: id, arguments: ["selector": opts["selector"] ?? "", "maxRefs": max(0, num("max_refs", 0))])
+            let text = try await run(WebPaneScripts.read, in: id, arguments: ["selector": opts["selector"] ?? "", "maxRefs": WebPaneScripts.effectiveMaxRefs(num("max_refs", -1))])
             return ok(text)
         case "evaluate":
             let source = opts["script"] ?? ""

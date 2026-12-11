@@ -416,7 +416,7 @@ public enum WebPaneTool {
                 "text": ["type": s, "description": "type: the text"],
                 "submit": ["type": "boolean", "description": "type: press Enter afterwards"],
                 "selector": ["type": s, "description": "read: a CSS selector to read only that part of the page; wait: an element to wait for"],
-                "max_refs": ["type": "integer", "description": "read: list at most this many controls (saves tokens on big pages)"],
+                "max_refs": ["type": "integer", "description": "read: list at most this many controls (default 80; 0 = all; saves tokens on big pages)"],
                 "script": ["type": s, "description": "evaluate: JavaScript (a function body; use return)"],
                 "key": ["type": s, "description": "press: a key, like Enter, Tab, Escape, ArrowDown, Control+a"],
                 "direction": ["type": s, "description": "scroll: up, down, top or bottom"],

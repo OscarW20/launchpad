@@ -6,10 +6,15 @@ import Foundation
 /// the scripts see the page's own elements (a script in an isolated world can read the DOM but not the page's own objects, and some
 /// frameworks only react to events from the page world). Each returns a plain string, so there is nothing else to decode.
 public enum WebPaneScripts {
+    /// A page read lists at most this many controls unless the bot asks for more (`max_refs`; 0 = all). A front page can have hundreds of
+    /// links, and every one costs the bot tokens on every turn it stays in the conversation.
+    public static let defaultMaxRefs = 80
+    public static func effectiveMaxRefs(_ asked: Int) -> Int { asked < 0 ? defaultMaxRefs : asked }
+
     /// Reads the page: visible text in order, with `[eN]` refs on the things a bot can act on. Refs are remembered in the page
     /// (`window.__lpRefs`) until the next read or a navigation; a stale ref is reported, never guessed.
     public static let read = #"""
-    const MAX = 24000, SKIP = new Set(['SCRIPT','STYLE','NOSCRIPT','TEMPLATE','SVG','HEAD','META','LINK']);
+    const MAX = 12000, SKIP = new Set(['SCRIPT','STYLE','NOSCRIPT','TEMPLATE','SVG','HEAD','META','LINK']);
     const ACT = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=switch],[role=combobox],[contenteditable=""],[contenteditable="true"]';
     const refs = new Map(); let n = 0, size = 0, truncated = false, refsCut = false; const out = [];
     // `selector` (read only that part) and `maxRefs` (list at most that many controls; 0 = no limit) are passed in by the app.

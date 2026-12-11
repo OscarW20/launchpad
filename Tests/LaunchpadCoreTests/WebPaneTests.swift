@@ -198,3 +198,12 @@ final class WebPaneTests: XCTestCase {
         XCTAssertEqual(EngineCommand.invocation(for: Bot(id: "b", name: "B"), prompt: "x", botDirectory: URL(fileURLWithPath: "/b"), sessionId: nil, options: o).paneToken, "pane")
     }
 }
+
+final class WebPaneReadCapTests: XCTestCase {
+    func testAReadListsAtMostEightyControlsUnlessAskedForMore() {
+        XCTAssertEqual(WebPaneScripts.effectiveMaxRefs(-1), 80)
+        XCTAssertEqual(WebPaneScripts.effectiveMaxRefs(0), 0, "0 still means all")
+        XCTAssertEqual(WebPaneScripts.effectiveMaxRefs(300), 300)
+        XCTAssertTrue(WebPaneScripts.read.contains("const MAX = 12000"))
+    }
+}

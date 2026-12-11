@@ -57,6 +57,21 @@ public enum GroupPlan {
 }
 
 /// What kind of turn a bot is taking, which decides its instructions.
+extension GroupTurnKind {
+    /// Plain words for the log: what asked for this turn.
+    public var originNote: String {
+        switch self {
+        case .leadStart: return "group: the lead's first turn"
+        case .leadReview: return "group: the lead's review"
+        case .member(let by): return "group: hand-off" + (by.map { " from \($0)" } ?? "")
+        case .view: return "group: a view asked of everyone"
+        case .summary: return "group: the lead's summary"
+        case .resume: return "group: resumed"
+        case .fromYou: return "group: answering your message"
+        }
+    }
+}
+
 public enum GroupTurnKind: Equatable, Sendable {
     case leadStart
     case leadReview

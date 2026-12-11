@@ -117,6 +117,8 @@ struct TurnContext {
     var turn: Turn?
     /// Running on the bot's backup brain for this one turn.
     var backup: BotBrain?
+    /// What asked for this run, for the log if the reply ends blank (see `BlankReplyReport`).
+    var origin = "your message"
 }
 
 /// Scroll a chat to a message (pinned bar, saved messages, ⌘K).
@@ -1243,7 +1245,7 @@ final class AppModel {
             },
             runTurn: { [weak self] request in
                 guard let self else { return ChatMessage(role: .bot, botId: request.bot.id, status: .stopped) }
-                return await self.runBotTurn(chatId: chatId, bot: request.bot, prompt: request.prompt)
+                return await self.runBotTurn(chatId: chatId, bot: request.bot, prompt: request.prompt, context: TurnContext(origin: request.kind.originNote))
             }
         )
         busyChats.insert(chatId)
@@ -1496,6 +1498,10 @@ final class AppModel {
     }
 
     static let browserLog = Logger(subsystem: "Launchpad", category: "browser")
+    static let runLog = Logger(subsystem: "Launchpad", category: "runs")
+    let runGate = RunGate()
+    var runMeta: [String: (origin: String, resumed: Bool, queuedBehind: Int, started: Date, chat: String, bot: String)] = [:]
+    var blankLines: [String: String] = [:]
 
     /// Runs one bot in a chat, streams its reply into the chat, saves it, and returns it.
     func runBotTurn(chatId: String, bot original: Bot, prompt: String, allowFreshRetry: Bool = true,
@@ -1550,8 +1556,31 @@ final class AppModel {
         if setup.tools != nil { invocation = ChatToolsSetup.allowingChatTools(invocation) }
         if setup.computer { invocation = ComputerUse.allowingComputer(invocation) }
         activity.record(.started, bot: bot.id, chat: chatId, "Started on: \(prompt)")
+        // One run of a bot per chat at a time: a second would resume the same session while the first is still using it.
+        invocation.runTag = runId
+        if runner.onBlankResult == nil {
+            runner.onBlankResult = { [weak self] inv, line in
+                guard let tag = inv.runTag else { return }
+                Task { @MainActor in self?.blankLines[tag] = line }
+            }
+        }
+        let gateKey = RunGate.key(chatId: chatId, botId: bot.id)
+        let queuedBehind = await runGate.acquire(gateKey)
+        let startedAt = Date()
+        runMeta[runId] = (context.origin + (context.backup != nil ? " (backup brain)" : ""), session != nil, queuedBehind, startedAt, chatId, bot.id)
         let run = await streamRun(invocation, chatId: chatId, runId: runId, bot: bot, setup: setup, isSide: false)
+        await runGate.release(gateKey)
+        defer { runMeta[runId] = nil; blankLines[runId] = nil }
         if setup.computer { releaseApps(of: bot.id) }
+
+        if run.builder.message.isBlankReply || (run.builder.message.status == .done && run.builder.message.text.isEmpty && run.builder.message.steps.isEmpty) {
+            if let m = runMeta[runId] {
+                let report = BlankReplyReport(runId: runId, chatId: m.chat, botId: m.bot, origin: m.origin, sessionId: run.builder.sessionId ?? session,
+                                              resumed: m.resumed, startedAt: m.started, endedAt: Date(), queuedBehind: m.queuedBehind,
+                                              resultLine: blankLines[runId])
+                Self.runLog.error("\(report.logLine, privacy: .public)")
+            }
+        }
 
         var changed: [String] = []
         if let snapshot, let snaps {

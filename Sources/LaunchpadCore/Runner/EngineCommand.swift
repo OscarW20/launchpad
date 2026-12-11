@@ -18,6 +18,8 @@ public struct EngineInvocation: Equatable, Sendable {
     public var paneToken: String?
     /// The run's secret-relay token, likewise.
     public var relayToken: String?
+    /// The app's id for this run, so a log line about it can be matched to it (never sent to the engine).
+    public var runTag: String?
     /// Local engine: the HTTP call to make instead of launching a process (`arguments` and `stdin` are unused).
     public var local: LocalModelRequest?
 

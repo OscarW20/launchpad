@@ -17,6 +17,8 @@ public final class ClaudeStreamParser: StreamParser {
     private var contextUsed = 0
     public private(set) var isComplete = false
     public private(set) var lastError: String?
+    /// The raw result line when the engine said it succeeded but wrote no text (for the log).
+    public private(set) var blankResultLine: String?
 
     public init() {}
 
@@ -136,6 +138,7 @@ public final class ClaudeStreamParser: StreamParser {
             let isError = obj["is_error"] as? Bool ?? false
             let subtype = obj["subtype"] as? String ?? ""
             if !isError && subtype == "success" {
+                if ((obj["result"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { blankResultLine = line }
                 events.append(.finished(resultText: Self.finishText(obj)))
             } else {
                 var message = (obj["result"] as? String) ?? ""
@@ -190,4 +193,10 @@ public protocol StreamParser: AnyObject {
     var isComplete: Bool { get }
     /// The last error text the engine reported, used if the process exits unexpectedly.
     var lastError: String? { get }
+    /// The engine's result line when it reported success with no text.
+    var blankResultLine: String? { get }
+}
+
+extension StreamParser {
+    public var blankResultLine: String? { nil }
 }

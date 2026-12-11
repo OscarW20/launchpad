@@ -25,6 +25,9 @@ public final class EngineRunner: @unchecked Sendable {
     public let locator: CLILocator
 
     /// Called with the invocation and the engine's process id right after it starts (the app ties a run's browser token to it).
+    /// Called when the engine reported success but wrote no text, with its raw result line (the app logs it, never shows it).
+    public var onBlankResult: (@Sendable (EngineInvocation, String) -> Void)?
+
     public var onProcessStart: (@Sendable (EngineInvocation, Int32) -> Void)?
 
     public init(locator: CLILocator = CLILocator()) {
@@ -40,8 +43,9 @@ public final class EngineRunner: @unchecked Sendable {
         let handle = RunHandle(events: stream) { state.cancel() }
 
         let onStart = onProcessStart
+        let onBlank = onBlankResult
         Self.spawnThread { [locator] in
-            Self.execute(invocation, locator: locator, state: state, onStart: onStart, emit: { cont.yield($0) })
+            Self.execute(invocation, locator: locator, state: state, onStart: onStart, onBlank: onBlank, emit: { cont.yield($0) })
             cont.finish()
         }
         cont.onTermination = { reason in
@@ -57,7 +61,7 @@ public final class EngineRunner: @unchecked Sendable {
         t.start()
     }
 
-    private static func execute(_ inv: EngineInvocation, locator: CLILocator, state: RunState, onStart: (@Sendable (EngineInvocation, Int32) -> Void)? = nil, emit: @escaping (RunEvent) -> Void) {
+    private static func execute(_ inv: EngineInvocation, locator: CLILocator, state: RunState, onStart: (@Sendable (EngineInvocation, Int32) -> Void)? = nil, onBlank: (@Sendable (EngineInvocation, String) -> Void)? = nil, emit: @escaping (RunEvent) -> Void) {
         if inv.engine == .local {
             guard let request = inv.local else {
                 emit(.failed(LocalModelErrors.badURL(nil)))
@@ -146,6 +150,7 @@ public final class EngineRunner: @unchecked Sendable {
         process.waitUntilExit()
         _ = readDone.wait(timeout: .now() + (state.isCancelled ? 0.5 : 3))
         _ = errDone.wait(timeout: .now() + 0.5)
+        if let line = parser.blankResultLine { onBlank?(inv, line) }
         let (terminal, engineError) = gate.close()
         if terminal { return }
 

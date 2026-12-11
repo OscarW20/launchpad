@@ -119,6 +119,8 @@ struct TurnContext {
     var backup: BotBrain?
     /// What asked for this run, for the log if the reply ends blank (see `BlankReplyReport`).
     var origin = "your message"
+    /// How many runs of this bot in this chat were ahead of it at the gate.
+    var queuedBehind = 0
 }
 
 /// Scroll a chat to a message (pinned bar, saved messages, ⌘K).
@@ -1514,6 +1516,29 @@ final class AppModel {
     /// Runs one bot in a chat, streams its reply into the chat, saves it, and returns it.
     func runBotTurn(chatId: String, bot original: Bot, prompt: String, allowFreshRetry: Bool = true,
                     context: TurnContext = TurnContext()) async -> ChatMessage {
+        // One run of a bot per chat at a time. The wait comes BEFORE anything is read (its session, the chat so far): a run that waited and
+        // then used what it read earlier would resume a session the earlier run has since moved on from, and Claude Code answers that with a
+        // "success" that did no work (0 turns). A retry inside this turn runs under the same hold (it calls `runBotTurnHeld`).
+        let gateKey = RunGate.key(chatId: chatId, botId: original.id)
+        let waitId = UUID().uuidString
+        if await runGate.isBusy(gateKey) { queuedRuns[waitId] = (chatId, original.id) }   // the working lists say "waiting for its earlier reply"
+        let queuedBehind: Int
+        do { queuedBehind = try await runGate.acquire(gateKey) } catch {
+            // Stopped while waiting its turn: it never started, and holds nothing.
+            queuedRuns[waitId] = nil
+            return ChatMessage(role: .bot, botId: original.id, status: .stopped)
+        }
+        queuedRuns[waitId] = nil
+        var held = context
+        held.queuedBehind = queuedBehind
+        let reply = await runBotTurnHeld(chatId: chatId, bot: original, prompt: prompt, allowFreshRetry: allowFreshRetry, context: held)
+        await runGate.release(gateKey)
+        return reply
+    }
+
+    /// `runBotTurn` for a caller that already holds this bot's place in this chat.
+    func runBotTurnHeld(chatId: String, bot original: Bot, prompt: String, allowFreshRetry: Bool = true,
+                        context: TurnContext = TurnContext()) async -> ChatMessage {
         guard let meta = chat(chatId) else { return ChatMessage(role: .bot, botId: original.id, status: .stopped) }
         botStore.syncInstructions(for: original.id)
         let bot = context.backup.map { original.running(on: $0) } ?? original
@@ -1572,20 +1597,10 @@ final class AppModel {
                 Task { @MainActor in self?.blankLines[tag] = line }
             }
         }
-        let gateKey = RunGate.key(chatId: chatId, botId: bot.id)
-        let queuedBehind: Int
-        if await runGate.isBusy(gateKey) { queuedRuns[runId] = (chatId, bot.id) }
-        do { queuedBehind = try await runGate.acquire(gateKey) } catch {
-            // Stopped while waiting its turn: it never started, and holds nothing.
-            queuedRuns[runId] = nil
-            let m = ChatMessage(role: .bot, botId: bot.id, status: .stopped)
-            return m
-        }
-        queuedRuns[runId] = nil
+        let queuedBehind = context.queuedBehind
         let startedAt = Date()
         runMeta[runId] = (context.origin + (context.backup != nil ? " (backup brain)" : ""), session != nil, queuedBehind, startedAt, chatId, bot.id)
         let run = await streamRun(invocation, chatId: chatId, runId: runId, bot: bot, setup: setup, isSide: false)
-        await runGate.release(gateKey)
         defer { runMeta[runId] = nil; blankLines[runId] = nil }
         if setup.computer { releaseApps(of: bot.id) }
 
@@ -1628,7 +1643,7 @@ final class AppModel {
             fresh.sessions[bot.id] = nil
             save(fresh)
             append(ChatMessage(role: .notice, text: "Couldn't pick up the earlier conversation, so \(bot.name) is starting fresh."), to: chatId)
-            return await runBotTurn(chatId: chatId, bot: original, prompt: prompt, allowFreshRetry: false, context: context)
+            return await runBotTurnHeld(chatId: chatId, bot: original, prompt: prompt, allowFreshRetry: false, context: context)
         }
 
         // Usage limit: answer once on the backup brain, with a recap.
@@ -1643,7 +1658,7 @@ final class AppModel {
             let backupPrompt = BackupPolicy.prompt(prompt, history: history, names: botNames, backup: brain)
             var backup = context
             backup.backup = brain
-            return await runBotTurn(chatId: chatId, bot: original, prompt: backupPrompt, allowFreshRetry: false, context: backup)
+            return await runBotTurnHeld(chatId: chatId, bot: original, prompt: backupPrompt, allowFreshRetry: false, context: backup)
         }
 
         activity.record(message.status == .failed ? .failed : .finished, bot: bot.id, chat: chatId,

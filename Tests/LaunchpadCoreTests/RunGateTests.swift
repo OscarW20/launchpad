@@ -113,3 +113,29 @@ final class RunGateTests: XCTestCase {
         XCTAssertEqual(RunWatchdog.judge(F(secondsSinceLastEvent: 5000, hasStarted: true, approvalPending: true)), .fine, "waiting for you is never silence")
     }
 }
+
+final class GateOrderTests: XCTestCase {
+    /// The bug: a run that waited at the gate had already read the bot's session, so it resumed a stale one (0 turns). Reading must come after the wait.
+    func testWhatTheWaitingRunReadsIsReadAfterTheEarlierRunFinished() async {
+        let gate = RunGate(), key = "chat\u{1F}frontend-5"
+        let store = SessionBox("session-1")
+        _ = try! await gate.acquire(key)                                     // run 1 is going
+        let run2 = Task { () -> String in
+            _ = try! await gate.acquire(key)                                 // run 2 waits…
+            let seen = store.value                                           // …and only then reads the session
+            await gate.release(key)
+            return seen
+        }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        store.value = "session-2"                                            // run 1 finishes and saves its newer session
+        await gate.release(key)
+        let seen = await run2.value
+        XCTAssertEqual(seen, "session-2")
+    }
+}
+
+final class SessionBox: @unchecked Sendable {
+    private let lock = NSLock(); private var v: String
+    init(_ v: String) { self.v = v }
+    var value: String { get { lock.lock(); defer { lock.unlock() }; return v } set { lock.lock(); v = newValue; lock.unlock() } }
+}

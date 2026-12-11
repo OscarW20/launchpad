@@ -25,11 +25,17 @@ struct WhoIsWorking: View {
 
     var body: some View {
         let runs = (model.live[chatId] ?? []).filter { !$0.isSide }
+        let running = Set(runs.map(\.botId))
+        let queued = Array(Set(model.queuedRuns.values.filter { $0.chat == chatId && !running.contains($0.bot) }.map(\.bot))).sorted()
         VStack(alignment: .leading, spacing: Theme.Space.m) {
             Text("Who's working")
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(Theme.text)
-            if runs.isEmpty {
+            if runs.isEmpty && !queued.isEmpty {
+                ForEach(queued, id: \.self) { id in
+                    BotStatusRow(bot: model.bot(id), run: nil, queuedNote: AppModel.queuedNote, now: Date())
+                }
+            } else if runs.isEmpty {
                 // Busy with no live reply: the group is between two bots' turns.
                 Text(model.isRunning(chatId) ? "Handing over to the next bot…" : "Nobody's working")
                     .font(.system(size: 13))
@@ -39,6 +45,9 @@ struct WhoIsWorking: View {
                     VStack(alignment: .leading, spacing: Theme.Space.m) {
                         ForEach(runs) { run in
                             BotStatusRow(bot: model.bot(run.botId), run: run, stallNote: model.stallNotes[run.builder.message.id], now: context.date)
+                        }
+                        ForEach(queued, id: \.self) { id in
+                            BotStatusRow(bot: model.bot(id), run: nil, queuedNote: AppModel.queuedNote, now: context.date)
                         }
                     }
                 }
@@ -113,7 +122,8 @@ struct GroupMembersStatus: View {
                             BotStatusRow(
                                 bot: model.bot(id), run: found?.run,
                                 elsewhere: found.flatMap { $0.chatId == chatId ? nil : model.chat($0.chatId)?.title },
-                                showsStatus: true, stallNote: found.flatMap { model.stallNotes[$0.run.builder.message.id] }, now: context.date
+                                showsStatus: true, stallNote: found.flatMap { model.stallNotes[$0.run.builder.message.id] },
+                                queuedNote: model.isQueued(bot: id, chat: chatId) ? AppModel.queuedNote : nil, now: context.date
                             )
                             if let bot = model.bot(id) {
                                 MemberModelMenu(bot: bot, busy: found != nil)
@@ -139,6 +149,8 @@ struct BotStatusRow: View {
     var showsStatus = false
     /// What a silent run is waiting on (from the watchdog), shown instead of its last step.
     var stallNote: String?
+    /// Set when this bot has a second run waiting behind its first in the chat (no live reply yet).
+    var queuedNote: String?
     let now: Date
 
     var body: some View {
@@ -187,7 +199,7 @@ struct BotStatusRow: View {
     }
 
     private func line(_ reply: ChatMessage?) -> String {
-        guard let run, let reply else { return "Idle" }
+        guard let run, let reply else { return queuedNote ?? "Idle" }
         if let stallNote { return stallNote }
         let doing = WorkSummary.line(for: reply, todos: run.builder.todos)
         return elsewhere.map { "\(doing) · in \($0)" } ?? doing

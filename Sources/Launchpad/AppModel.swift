@@ -1503,6 +1503,11 @@ final class AppModel {
     var lastEventAt: [String: Date] = [:]
     /// A quiet run's "what it's waiting on" line, by the reply's message id (shown on the bubble).
     var stallNotes: [String: String] = [:]
+    /// Runs waiting their turn on the gate (same bot already replying in that chat), by run id. They have no live bubble yet, so this
+    /// is what the working lists read to say "waiting for its earlier reply to finish".
+    var queuedRuns: [String: (chat: String, bot: String)] = [:]
+    static let queuedNote = "Waiting for its earlier reply in this chat to finish"
+    func isQueued(bot: String, chat: String? = nil) -> Bool { queuedRuns.values.contains { $0.bot == bot && (chat == nil || $0.chat == chat) } }
     var runMeta: [String: (origin: String, resumed: Bool, queuedBehind: Int, started: Date, chat: String, bot: String)] = [:]
     var blankLines: [String: String] = [:]
 
@@ -1569,11 +1574,14 @@ final class AppModel {
         }
         let gateKey = RunGate.key(chatId: chatId, botId: bot.id)
         let queuedBehind: Int
+        if await runGate.isBusy(gateKey) { queuedRuns[runId] = (chatId, bot.id) }
         do { queuedBehind = try await runGate.acquire(gateKey) } catch {
             // Stopped while waiting its turn: it never started, and holds nothing.
+            queuedRuns[runId] = nil
             let m = ChatMessage(role: .bot, botId: bot.id, status: .stopped)
             return m
         }
+        queuedRuns[runId] = nil
         let startedAt = Date()
         runMeta[runId] = (context.origin + (context.backup != nil ? " (backup brain)" : ""), session != nil, queuedBehind, startedAt, chatId, bot.id)
         let run = await streamRun(invocation, chatId: chatId, runId: runId, bot: bot, setup: setup, isSide: false)

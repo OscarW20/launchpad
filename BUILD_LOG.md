@@ -2264,3 +2264,7 @@ Oscar kept seeing a bot bubble with a name and cost but no text and no steps.
 ## Stall notes in the Who's working lists (Frontend, 2026-12-11)
 
 Backend's watchdog (`stallNotes`) already replaced "Thinking…" in the reply bubble. Both "who's working" lists (the header's working popover and the members popover) now show the same note for a silent run instead of its last step. UI only; suite unchanged, 0 failures. Not seen in the app.
+
+## Queued runs show in the working lists (Frontend, 2026-12-11)
+
+A run waiting on `RunGate` (the same bot still replying in that chat) had no live reply, so neither popover said anything about it. `AppModel.queuedRuns` now records a run from just before it waits until it gets its turn (or is stopped); the header's "Who's working" list and the members list show "Waiting for its earlier reply in this chat to finish" for that bot. UI/wiring only, no new tests (the gate itself is Backend's); suite 0 failures. Not seen in the app.

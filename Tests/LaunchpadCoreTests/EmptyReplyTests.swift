@@ -60,3 +60,18 @@ final class EmptyResultReasonTests: XCTestCase {
         XCTAssertEqual(run(#"{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","result":""}"#).text, "", "no reason known: the app's blank-reply note takes over")
     }
 }
+
+final class StartExitTests: XCTestCase {
+    func testAResultWithZeroTurnsSaysNothingRan() {
+        let p = ClaudeStreamParser(); var b = MessageBuilder(botId: "x")
+        for e in p.parse(line: #"{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"","total_cost_usd":0}"#) { b.apply(e) }
+        XCTAssertTrue(b.message.text.contains("0 turns"), b.message.text)
+    }
+
+    func testAnEngineThatExitsCleanlyWithNoResultIsAFailureNotAFinishedReply() {
+        // The runner finishes only when the parser saw the end of the turn; a stream with no result line never does.
+        let p = ClaudeStreamParser()
+        _ = p.parse(line: #"{"type":"system","subtype":"init","session_id":"s"}"#)
+        XCTAssertFalse(p.isComplete)
+    }
+}

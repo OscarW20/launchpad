@@ -161,6 +161,9 @@ public final class ClaudeStreamParser: StreamParser {
             let names = Array(Set(denials.compactMap { $0["tool_name"] as? String })).sorted()
             reasons.append("\(denials.count) tool request\(denials.count == 1 ? " was" : "s were") refused" + (names.isEmpty ? "" : " (\(names.prefix(4).joined(separator: ", ")))") + ", so there was nothing to say.")
         }
+        if (obj["num_turns"] as? NSNumber)?.intValue == 0 {
+            reasons.append("Claude Code ended without doing any work (0 turns): it may have been busy with this conversation in another run. Send it again.")
+        }
         switch obj["stop_reason"] as? String {
         case "max_tokens": reasons.append("The reply hit its length limit before any text.")
         case "refusal": reasons.append("Claude declined to answer.")

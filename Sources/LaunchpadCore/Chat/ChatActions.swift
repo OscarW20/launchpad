@@ -23,6 +23,8 @@ public struct ChatAction: Codable, Equatable, Sendable {
         case createRoutine = "create_routine"
         /// A bot telling you something is wrong that you couldn't otherwise see (a missing file, a failed sign-in). Never blocks it.
         case reportProblem = "report_problem"
+        /// A picture from the bot's folder, shown in its reply (`message` is the caption, `path` the file).
+        case postImage = "post_image"
     }
 
     public var id: String
@@ -45,11 +47,14 @@ public struct ChatAction: Codable, Equatable, Sendable {
     public var steps: [String]?
     /// create_routine (already checked by the server; the app checks again and fixes the target to the chat)
     public var routine: RoutineRequest?
+    /// post_image: the image file
+    public var path: String?
 
     public init(id: String = UUID().uuidString.lowercased(), tool: Tool, at: Date = Date(), emoji: String? = nil,
                 search: String? = nil, question: String? = nil, options: [String]? = nil, option: Int? = nil,
                 reason: String? = nil, questions: [QuestionCard.Item]? = nil, message: String? = nil,
-                steps: [String]? = nil, routine: RoutineRequest? = nil) {
+                steps: [String]? = nil, routine: RoutineRequest? = nil, path: String? = nil) {
+        self.path = path
         self.id = id
         self.tool = tool
         self.at = at
@@ -96,11 +101,14 @@ public struct ChatToolsConfig: Equatable, Sendable {
     public var relayDir: String?
     public var relayToken: String?
     public var relay: Bool { !(relayDir ?? "").isEmpty && !(relayToken ?? "").isEmpty }
+    /// The folders `post_image` and picture options may read from (the bot's own, and its group's), joined with ":" on the command line.
+    public var imageRoots: [String]
 
     public init(actionsFile: String? = nil, planAnswerFile: String? = nil, planWait: Int = 0, claimsFile: String? = nil,
                 botName: String = "A bot", botId: String? = nil, routinesFile: String? = nil, routineTarget: String? = nil,
                 simulator: Bool = false, webPaneDir: String? = nil, webPaneToken: String? = nil,
-                relayDir: String? = nil, relayToken: String? = nil) {
+                relayDir: String? = nil, relayToken: String? = nil, imageRoots: [String] = []) {
+        self.imageRoots = imageRoots
         self.relayDir = relayDir
         self.relayToken = relayToken
         self.simulator = simulator
@@ -122,7 +130,7 @@ public struct ChatToolsConfig: Equatable, Sendable {
         ("--claims", "LP_CLAIMS_FILE"), ("--bot-name", "LP_BOT_NAME"), ("--bot-id", "LP_BOT_ID"),
         ("--routines", "LP_ROUTINES_FILE"), ("--routine-target", "LP_ROUTINE_TARGET"), ("--simulator", "LP_SIMULATOR"),
         ("--webpane-dir", "LP_WEBPANE_DIR"), ("--webpane-token", "LP_WEBPANE_TOKEN"),
-        ("--relay-dir", "LP_RELAY_DIR"), ("--relay-token", "LP_RELAY_TOKEN"),
+        ("--relay-dir", "LP_RELAY_DIR"), ("--relay-token", "LP_RELAY_TOKEN"), ("--image-roots", "LP_IMAGE_ROOTS"),
     ]
 
     /// Flags win over the environment.
@@ -146,7 +154,8 @@ public struct ChatToolsConfig: Equatable, Sendable {
                                routinesFile: values["--routines"], routineTarget: values["--routine-target"],
                                simulator: ["1", "true", "yes"].contains((values["--simulator"] ?? "").lowercased()),
                                webPaneDir: values["--webpane-dir"], webPaneToken: values["--webpane-token"],
-                               relayDir: values["--relay-dir"], relayToken: values["--relay-token"])
+                               relayDir: values["--relay-dir"], relayToken: values["--relay-token"],
+                               imageRoots: (values["--image-roots"] ?? "").split(separator: ":").map(String.init))
     }
 
     public var arguments: [String] {
@@ -165,6 +174,7 @@ public struct ChatToolsConfig: Equatable, Sendable {
         add("--webpane-token", webPaneToken)
         add("--relay-dir", relayDir)
         add("--relay-token", relayToken)
+        add("--image-roots", imageRoots.joined(separator: ":"))
         return out
     }
 }

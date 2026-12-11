@@ -64,8 +64,11 @@ public struct ChatToolsRun: Sendable {
     /// The secret relay's bridge folder and this run's token, set by the app for bots that deploy.
     public var relayDir: String?
     public var relayToken: String?
+    /// The folders this bot may post pictures from: its own, and its group's in a group chat.
+    public let imageRoots: [String]
 
     public init(runId: String, chat: ChatMeta, bot: Bot, planWait: Int = 0, paths: LaunchpadPaths) {
+        self.imageRoots = ChatImages.roots(for: bot.id, groupId: chat.kind == .group ? chat.groupId : nil, paths: paths)
         self.runId = runId
         self.chatId = chat.id
         self.bot = bot
@@ -81,7 +84,7 @@ public struct ChatToolsRun: Sendable {
         ChatToolsConfig(actionsFile: actionsFile.path, planAnswerFile: planAnswerFile.path, planWait: planWait,
                         claimsFile: paths.appClaimsFile.path, botName: bot.name, botId: bot.id,
                         routinesFile: paths.routinesFile.path, routineTarget: routineTarget, simulator: Self.wantsSimulator(bot),
-                        webPaneDir: webPaneDir, webPaneToken: webPaneToken, relayDir: relayDir, relayToken: relayToken)
+                        webPaneDir: webPaneDir, webPaneToken: webPaneToken, relayDir: relayDir, relayToken: relayToken, imageRoots: imageRoots)
     }
 
     /// The `move_secret` schema is sent on every turn, so only bots whose job is shipping or backend work get it.

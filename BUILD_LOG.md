@@ -2268,3 +2268,11 @@ Backend's watchdog (`stallNotes`) already replaced "Thinking…" in the reply bu
 ## Queued runs show in the working lists (Frontend, 2026-12-11)
 
 A run waiting on `RunGate` (the same bot still replying in that chat) had no live reply, so neither popover said anything about it. `AppModel.queuedRuns` now records a run from just before it waits until it gets its turn (or is stopped); the header's "Who's working" list and the members list show "Waiting for its earlier reply in this chat to finish" for that bot. UI/wiring only, no new tests (the gate itself is Backend's); suite 0 failures. Not seen in the app.
+
+## Bots post pictures in the chat (Frontend, 2026-12-11)
+
+So a designer can show a design instead of a file path.
+- **`post_image(path, caption?)`** (launchpad-chat, offered to every bot, allowed in every permission mode): shows a PNG, JPEG, WebP or GIF from the bot's own folder or its group's, inline up to 440×360, click to open full size. **`ask_user` options can carry `images`** (one path per option, in order, "" for none): the question shows picture cards side by side to tap, e.g. design A and B.
+- **Rules (`ChatImages`, Core):** full path, allowed type (no SVG), inside the bot's folder or the chat's group folder (symlinks and `..` resolved first, so they can't reach out), not under `.ssh`/`.launchpad`/`.aws`/…, a real file, at most 25 MB. Checked by the tool in the bot's process, and again by the app. Bad option pictures fail the whole question with the reason.
+- **App:** the file is copied (resized to at most 2000 px, never enlarged; JPEG, or PNG when it has transparency) into `.launchpad/chat-images`, and only the copy is shown, so the bot changing or deleting its file later changes nothing. A reply with only a picture is no longer treated as blank.
+- **Tests:** 15 new in `ChatImageTests` (path rules incl. symlink and `..`, size, both tools, padding of option pictures, schema, config flags, old cards decode). Resize behaviour checked in a small ImageIO script. The bubble and picture cards aren't seen in the app.

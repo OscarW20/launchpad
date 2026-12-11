@@ -231,6 +231,33 @@ struct QuestionCardView: View {
                     if card.answered {
                         Text(card.answers?[safe: i] ?? "").foregroundStyle(Theme.accentText)
                     } else {
+                        if item.hasImages {
+                            // Options with pictures: cards side by side to tap (design A, design B).
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(alignment: .top, spacing: 10) {
+                                    ForEach(Array(item.options.enumerated()), id: \.offset) { n, option in
+                                        let on = picked[i, default: []].contains(option)
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            if let path = item.image(at: n) { ChatPicture(path: path, maxWidth: 230, maxHeight: 190) }
+                                            Button { toggle(option, at: i, multi: item.multi) } label: {
+                                                Text(option)
+                                                    .font(.system(size: 13, weight: .medium))
+                                                    .foregroundStyle(on ? Color.white : Theme.accentText)
+                                                    .frame(maxWidth: .infinity)
+                                                    .frame(height: 30)
+                                                    .background(on ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Theme.accentSoft), in: Capsule())
+                                                    .contentShape(Capsule())
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                        .frame(width: 230)
+                                        .padding(8)
+                                        .background(RoundedRectangle(cornerRadius: 14).fill(on ? Theme.accentSoft : Theme.card))
+                                        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(on ? Theme.accent : Theme.line, lineWidth: on ? 2 : 1))
+                                    }
+                                }
+                            }
+                        } else {
                         FlowRow(spacing: 6) {
                             ForEach(item.options, id: \.self) { option in
                                 let on = picked[i, default: []].contains(option)
@@ -245,6 +272,7 @@ struct QuestionCardView: View {
                                 }
                                 .buttonStyle(.plain)
                             }
+                        }
                         }
                         TextField(item.options.isEmpty ? "Your answer" : "Or say something else", text: Binding(
                             get: { other[i] ?? "" }, set: { other[i] = $0 }))

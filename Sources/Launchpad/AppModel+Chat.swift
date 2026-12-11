@@ -37,8 +37,8 @@ extension AppModel {
     func applyChatActions(_ actions: [ChatAction], extras: ChatReplyExtras, chatId: String, botId: String,
                           runId: String, messageId: String) -> ChatReplyExtras {
         guard !actions.isEmpty else { return extras }
-        let result = ChatActionApplier.apply(actions, extras: extras, history: messages(for: chatId), botId: botId,
-                                             planWait: planWait)
+        let result = ChatActionApplier.apply(importImages(in: actions, chatId: chatId, botId: botId), extras: extras,
+                                             history: messages(for: chatId), botId: botId, planWait: planWait)
         for m in result.changed { replace(m, in: chatId) }
         for query in result.gifSearches {
             let secrets = self.secrets
@@ -55,6 +55,31 @@ extension AppModel {
         }
         if result.questionsShown { activity.record(.asked, bot: botId, chat: chatId, "Asked you a question") }
         return result.extras
+    }
+
+    /// Copies the pictures in `post_image` calls and option pictures into the app's own folder (resized), and drops any that aren't
+    /// allowed or can't be read. Only the copies go on to be shown.
+    private func importImages(in actions: [ChatAction], chatId: String, botId: String) -> [ChatAction] {
+        let roots = ChatImages.roots(for: botId, groupId: chat(chatId)?.kind == .group ? chat(chatId)?.groupId : nil, paths: paths)
+        let paths = self.paths
+        func copy(_ source: String) -> String? { ChatImageStore.importImage(source, roots: roots, paths: paths) }
+        return actions.compactMap { action in
+            var a = action
+            switch a.tool {
+            case .postImage:
+                guard let source = a.path, let mine = copy(source) else { return nil }
+                a.path = mine
+            case .askUser:
+                a.questions = a.questions?.map { item in
+                    var item = item
+                    if let pictures = item.optionImages { item.optionImages = pictures.map { $0.isEmpty ? "" : (copy($0) ?? "") } }
+                    if !item.hasImages { item.optionImages = nil }
+                    return item
+                }
+            default: break
+            }
+            return a
+        }
     }
 
     private func attachGif(_ gif: GifRef, chatId: String, runId: String, messageId: String) {

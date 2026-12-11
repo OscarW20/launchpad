@@ -37,21 +37,24 @@ public struct ChatReplyExtras: Codable, Equatable, Sendable {
     public var poll: Poll?
     public var plan: PlanCard?
     public var questions: QuestionCard?
+    public var images: [ChatImage]
 
-    public init(gif: GifRef? = nil, poll: Poll? = nil, plan: PlanCard? = nil, questions: QuestionCard? = nil) {
+    public init(gif: GifRef? = nil, poll: Poll? = nil, plan: PlanCard? = nil, questions: QuestionCard? = nil, images: [ChatImage] = []) {
+        self.images = images
         self.gif = gif
         self.poll = poll
         self.plan = plan
         self.questions = questions
     }
 
-    public var isEmpty: Bool { gif == nil && poll == nil && plan == nil && questions == nil }
+    public var isEmpty: Bool { gif == nil && poll == nil && plan == nil && questions == nil && images.isEmpty }
 
     public func merge(into m: inout ChatMessage) {
         if let gif { m.gif = gif }
         if let poll { m.poll = poll }
         if let plan { m.plan = plan }
         if let questions { m.questions = questions }
+        if !images.isEmpty { m.images = images }
     }
 }
 
@@ -119,6 +122,8 @@ public enum ChatActionApplier {
                 result.planShown = true
             case .createRoutine:
                 if let r = a.routine { result.routines.append(r) }
+            case .postImage:
+                if let p = a.path, !p.isEmpty, result.extras.images.count < 8 { result.extras.images.append(ChatImage(path: p, caption: a.message)) }
             case .reportProblem:
                 let text = (a.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 if !text.isEmpty { result.problems.append(text) }

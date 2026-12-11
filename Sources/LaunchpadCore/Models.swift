@@ -347,6 +347,8 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     public var todos: [TodoItem]?
     /// A side question (yours) or its answer: asked while the bot worked, answered from a fork of its session.
     public var isSide: Bool?
+    /// Pictures the bot posted with `post_image` (the app's own resized copies).
+    public var images: [ChatImage]?
 
     public init(
         id: String = UUID().uuidString.lowercased(), role: MessageRole, botId: String? = nil,

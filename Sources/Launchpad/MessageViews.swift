@@ -212,6 +212,7 @@ struct BotMessageView: View {
                     if hasTeam { ProposedTeamCard(message: message, chatId: chatId) }
 
                     if let gif = message.gif { GifView(gif: gif) }
+                    if let images = message.images, !images.isEmpty { ChatImagesView(images: images) }
                     if let plan = message.plan { PlanCardView(card: plan, messageId: message.id, chatId: chatId) }
                     if let questions = message.questions {
                         QuestionCardView(card: questions, messageId: message.id, chatId: chatId)

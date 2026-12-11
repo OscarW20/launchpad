@@ -102,21 +102,32 @@ public struct QuestionCard: Codable, Hashable, Sendable {
         public var text: String
         public var options: [String]
         public var multi: Bool
+        /// A picture for each option (same order; "" for none): the options show as picture cards. Paths of the app's own copies once shown.
+        public var optionImages: [String]?
 
-        public init(text: String, options: [String], multi: Bool = false) {
+        public init(text: String, options: [String], multi: Bool = false, optionImages: [String]? = nil) {
             self.text = text
             self.options = options
             self.multi = multi
+            self.optionImages = optionImages
         }
 
-        enum CodingKeys: String, CodingKey { case text, options, multi }
+        enum CodingKeys: String, CodingKey { case text, options, multi, optionImages }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             text = try c.decode(String.self, forKey: .text)
             options = try c.decodeIfPresent([String].self, forKey: .options) ?? []
             multi = try c.decodeIfPresent(Bool.self, forKey: .multi) ?? false
+            optionImages = try c.decodeIfPresent([String].self, forKey: .optionImages)
         }
+
+        /// The picture for option `i`, if it has one.
+        public func image(at i: Int) -> String? {
+            guard let optionImages, optionImages.indices.contains(i), !optionImages[i].isEmpty else { return nil }
+            return optionImages[i]
+        }
+        public var hasImages: Bool { (optionImages ?? []).contains { !$0.isEmpty } }
     }
 
     public var items: [Item]

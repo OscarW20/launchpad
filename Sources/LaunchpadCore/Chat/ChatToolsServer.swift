@@ -124,6 +124,8 @@ public final class ChatToolsServer {
             guard let n = int(args["option"]), n >= 1 else { return ("Give the option number, starting at 1.", true) }
             let reason = str(args["reason"]).trimmingCharacters(in: .whitespacesAndNewlines)
             return record(.vote(n, reason: reason.isEmpty ? nil : String(reason.prefix(140))))
+        case "post_image":
+            return postImage(args)
         case "ask_user":
             return askUser(args)
         case "share_plan":
@@ -187,7 +189,19 @@ public final class ChatToolsServer {
             let text = str(q["question"]).trimmingCharacters(in: .whitespacesAndNewlines)
             let opts = strings(q["options"]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             guard !text.isEmpty, opts.count >= 2 else { return nil }
-            return QuestionCard.Item(text: text, options: Array(opts.prefix(6)), multi: q["multiple"] as? Bool ?? false)
+            let options = Array(opts.prefix(6))
+            // A picture per option, in the same order ("" for none).
+            var pictures: [String]?
+            if let given = q["images"] as? [Any] {
+                let list = given.prefix(options.count).map { ($0 as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+                if list.contains(where: { !$0.isEmpty }) { pictures = list + Array(repeating: "", count: options.count - list.count) }
+            }
+            return QuestionCard.Item(text: text, options: options, multi: q["multiple"] as? Bool ?? false, optionImages: pictures)
+        }
+        for item in items {
+            for p in item.optionImages ?? [] where !p.isEmpty {
+                if let problem = ChatImages.problem(with: p, roots: config.imageRoots) { return ("An option picture didn't work: \(problem)", true) }
+            }
         }
         guard !items.isEmpty, items.count == min(raw.count, 3) else {
             return ("Give one to three questions, each with at least two short options.", true)
@@ -196,6 +210,16 @@ public final class ChatToolsServer {
         a.at = now()
         guard append(a) else { return ("Ask in plain text instead.", true) }
         return ("Shown to the user as tappable choices. End your reply now with at most one short line; don't repeat the questions. Their answer arrives as their next message.", false)
+    }
+
+    /// Puts a picture from the bot's folder in its reply.
+    private func postImage(_ args: [String: Any]) -> (String, Bool) {
+        let path = str(args["path"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if let problem = ChatImages.problem(with: path, roots: config.imageRoots) { return (problem, true) }
+        var a = ChatAction(tool: .postImage, message: ChatImages.cleanCaption(str(args["caption"])), path: path)
+        a.at = now()
+        guard append(a) else { return ("Couldn't post that right now. Describe it in your reply instead.", true) }
+        return ("Posted. The user sees it in your reply, at a readable size, and can click it to open it full size. Don't repeat the path.", false)
     }
 
     /// Shows a plan card and waits for Start / Cancel. With a countdown, no answer means start.
@@ -326,7 +350,7 @@ public final class ChatToolsServer {
     // MARK: Tool list
 
     public static let toolNames = ["create_routine", "list_routines", "ask_user", "share_plan", "react", "send_gif",
-                                   "start_poll", "vote", "use_app", "done_with_app", "report_problem", SimulatorTool.name, WebPaneTool.name, SecretRelayTool.name]
+                                   "start_poll", "vote", "use_app", "done_with_app", "report_problem", "post_image", SimulatorTool.name, WebPaneTool.name, SecretRelayTool.name]
 
     /// What a bot is offered: everything except the simulator unless it's switched on (see `ChatToolsRun.wantsSimulator`).
     public static func tools(simulator: Bool, webPane: Bool = false, relay: Bool = false) -> [[String: Any]] {
@@ -365,6 +389,7 @@ public final class ChatToolsServer {
                 "questions": ["type": "array", "minItems": 1, "maxItems": 3, "items": ["type": obj, "properties": [
                     "question": ["type": s],
                     "options": ["type": "array", "items": ["type": s], "minItems": 2, "maxItems": 6, "description": "Short answers to tap"],
+                    "images": ["type": "array", "items": ["type": s], "description": "Optional: an image file path for each option, in order (\"\" for none), so the options show as picture cards, e.g. design A and B"],
                     "multiple": ["type": "boolean", "description": "True when more than one answer can be picked"]] as [String: Any],
                     "required": ["question", "options"]] as [String: Any]] as [String: Any]] as [String: Any],
                 "required": ["questions"]] as [String: Any]],
@@ -376,6 +401,12 @@ public final class ChatToolsServer {
                 "required": ["message", "steps"]] as [String: Any]],
             ["name": "react", "description": "React to the user's latest message with an emoji, like a tapback in a chat app.",
              "inputSchema": ["type": obj, "properties": ["emoji": ["type": s, "description": "One emoji, e.g. 🎉"]], "required": ["emoji"]] as [String: Any]],
+            ["name": "post_image",
+             "description": "Show the user an image from your workspace or your group's folder in the chat (a PNG, JPEG, WebP or GIF; a screenshot of a design, say), at a readable size they can click to open full size. Use it whenever you show a design or result instead of only giving its path. To offer a choice between designs, use ask_user with images.",
+             "inputSchema": ["type": obj, "properties": [
+                "path": ["type": s, "description": "Full path of the image file"],
+                "caption": ["type": s, "description": "A short caption, e.g. \"Option A: dark sidebar\""]] as [String: Any],
+                "required": ["path"]] as [String: Any]],
             ["name": "send_gif", "description": "Send a GIF that matches a few search words.",
              "inputSchema": ["type": obj, "properties": ["search": ["type": s]], "required": ["search"]] as [String: Any]],
             ["name": "start_poll", "description": "Start a poll in the chat that people can tap to vote in.",

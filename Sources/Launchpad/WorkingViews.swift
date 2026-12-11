@@ -38,7 +38,7 @@ struct WhoIsWorking: View {
                 TimelineView(.periodic(from: .now, by: 10)) { context in
                     VStack(alignment: .leading, spacing: Theme.Space.m) {
                         ForEach(runs) { run in
-                            BotStatusRow(bot: model.bot(run.botId), run: run, now: context.date)
+                            BotStatusRow(bot: model.bot(run.botId), run: run, stallNote: model.stallNotes[run.builder.message.id], now: context.date)
                         }
                     }
                 }
@@ -113,7 +113,7 @@ struct GroupMembersStatus: View {
                             BotStatusRow(
                                 bot: model.bot(id), run: found?.run,
                                 elsewhere: found.flatMap { $0.chatId == chatId ? nil : model.chat($0.chatId)?.title },
-                                showsStatus: true, now: context.date
+                                showsStatus: true, stallNote: found.flatMap { model.stallNotes[$0.run.builder.message.id] }, now: context.date
                             )
                             if let bot = model.bot(id) {
                                 MemberModelMenu(bot: bot, busy: found != nil)
@@ -137,6 +137,8 @@ struct BotStatusRow: View {
     /// The other chat the bot is working in, when it isn't this one.
     var elsewhere: String?
     var showsStatus = false
+    /// What a silent run is waiting on (from the watchdog), shown instead of its last step.
+    var stallNote: String?
     let now: Date
 
     var body: some View {
@@ -186,6 +188,7 @@ struct BotStatusRow: View {
 
     private func line(_ reply: ChatMessage?) -> String {
         guard let run, let reply else { return "Idle" }
+        if let stallNote { return stallNote }
         let doing = WorkSummary.line(for: reply, todos: run.builder.todos)
         return elsewhere.map { "\(doing) · in \($0)" } ?? doing
     }

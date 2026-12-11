@@ -2232,3 +2232,11 @@ A live view of the app's Chrome beside the chat, like the simulator pane. Off by
 - Cost: Claude's `total_cost_usd` seems to be the session's running total on resumed sessions (≈ $91, ≈ $149 on single replies). A reply's cost is now total minus the same bot's previous total in that chat (`CostTracker`); a lower total is a fresh session and is taken as is. Raw total kept in `costTotalUSD`; today's cost counter uses the per-reply figure. Not confirmed on a live paid run. Older messages keep their old label.
 - Browser tokens: measured in `workspace/token-browser.md`. `webpane` read lists 80 controls (was all) and cuts text at 12,000 chars (was 24,000); `max_refs`/`selector` reach the rest. Playwright's own replies are already small (the page goes to a file); snapshot-mode none saves almost nothing, so left on.
 - Tests: 2 new (`CostTrackerTests`, `WebPaneReadCapTests`). 903 tests, 0 failures.
+
+## No more empty reply bubbles (Frontend, 2026-12-11)
+
+Oscar kept seeing a bot bubble with a name and cost but no text and no steps.
+- **Cause:** a run can end `.done` with nothing to show (it stopped on a tool call, or the engine's result was empty). `finalMessage` saved it as is and the bubble drew blank. I couldn't see the run itself, so which engine path produces it is unconfirmed; the fix doesn't depend on it.
+- **Fix:** `ChatMessage.isBlankReply` (Core): a finished bot reply with no text, steps, failure, cards, GIF, poll, plan, questions, to-dos or attachments. `finalMessage` fills such a reply with a plain line ("<Bot> finished without writing a reply. Ask again, or say what you expected." / "was stopped before…" / "stopped without…"); a reply that only used text commands like `[react: 🎉]` is left alone. The bubble shows the same line for blank replies saved earlier.
+- **Limit:** a reply that only reacted or voted through the chat tools (not the text commands) is also blank and now gets the line; harmless but slightly off.
+- **Tests:** 4 new in `EmptyReplyTests`; suite 905, 0 failures, 4 skips. The cost label question is Backend's.

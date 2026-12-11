@@ -1668,6 +1668,7 @@ final class AppModel {
             message.failure = RunFailure(kind: .unknown, message: "\(bot.name) stopped without replying.")
         }
         var extras = run.extras
+        var actedByTokens = false
         if message.status == .done || message.status == .stopped {
             let extracted = ApprovalRequest.extract(from: message.text)
             message.text = extracted.text
@@ -1675,6 +1676,7 @@ final class AppModel {
             // The text fallback: [react: 🎉], [gif: …], [poll: …], [vote: 2].
             let tokens = ChatTokens.extract(from: message.text)
             if !tokens.actions.isEmpty {
+                actedByTokens = true
                 message.text = tokens.text
                 extras = applyChatActions(tokens.actions, extras: extras, chatId: chatId, botId: bot.id, runId: run.id,
                                           messageId: message.id)
@@ -1683,6 +1685,9 @@ final class AppModel {
         extras.merge(into: &message)
         if let plan = message.plan, plan.isDue(now: Date()) { message.plan?.state = .started }
         run.tools?.cleanUp()
+        // Never an empty bubble: a reply that ended with nothing to show (a run that stopped on a tool call, an empty result)
+        // says so. (A reply that only used the text commands, like [react: 🎉], already did something and is left alone.)
+        if !run.isSide, !actedByTokens { message.explainIfBlank(botName: bot.name) }
         return message
     }
 

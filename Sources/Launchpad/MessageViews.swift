@@ -204,6 +204,10 @@ struct BotMessageView: View {
                     let reportText = hasTeam ? TeamProposalParser.stripped(message.text) : message.text
                     if !reportText.isEmpty {
                         MarkdownView(text: reportText)
+                    } else if message.isBlankReply {
+                        // Saved before replies were checked for this: say what happened instead of showing nothing.
+                        Text(message.blankReplyNote(botName: bot?.name ?? "The bot"))
+                            .font(.system(size: 13)).foregroundStyle(Theme.secondary)
                     }
                     if hasTeam { ProposedTeamCard(message: message, chatId: chatId) }
 

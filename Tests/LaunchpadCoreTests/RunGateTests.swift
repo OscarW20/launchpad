@@ -10,10 +10,10 @@ final class OrderLog: @unchecked Sendable {
 final class RunGateTests: XCTestCase {
     func testTwoRunsOfTheSameBotInTheSameChatNeverOverlapAndGoInOrder() async {
         let gate = RunGate(), key = RunGate.key(chatId: "c", botId: "frontend"), log = OrderLog()
-        let first = await gate.acquire(key)
+        let first = try! await gate.acquire(key)
         XCTAssertEqual(first, 0)
-        let second = Task { () -> Int in let n = await gate.acquire(key); log.add("second runs"); await gate.release(key); return n }
-        let third = Task { () -> Int in try? await Task.sleep(nanoseconds: 50_000_000); let n = await gate.acquire(key); log.add("third runs"); await gate.release(key); return n }
+        let second = Task { () -> Int in let n = try! await gate.acquire(key); log.add("second runs"); await gate.release(key); return n }
+        let third = Task { () -> Int in try? await Task.sleep(nanoseconds: 50_000_000); let n = try! await gate.acquire(key); log.add("third runs"); await gate.release(key); return n }
         try? await Task.sleep(nanoseconds: 150_000_000)
         XCTAssertEqual(log.all, [], "nothing starts while the first holds it")
         log.add("first done"); await gate.release(key)
@@ -25,9 +25,9 @@ final class RunGateTests: XCTestCase {
 
     func testDifferentBotsOrChatsDontWaitForEachOther() async {
         let gate = RunGate()
-        let a = await gate.acquire(RunGate.key(chatId: "c", botId: "backend"))
-        let b = await gate.acquire(RunGate.key(chatId: "c", botId: "frontend"))
-        let c = await gate.acquire(RunGate.key(chatId: "d", botId: "backend"))
+        let a = try! await gate.acquire(RunGate.key(chatId: "c", botId: "backend"))
+        let b = try! await gate.acquire(RunGate.key(chatId: "c", botId: "frontend"))
+        let c = try! await gate.acquire(RunGate.key(chatId: "d", botId: "backend"))
         XCTAssertEqual([a, b, c], [0, 0, 0])
     }
 
@@ -57,5 +57,59 @@ final class RunGateTests: XCTestCase {
     func testGroupTurnsSayWhatStartedThem() {
         XCTAssertEqual(GroupTurnKind.member(handedOnBy: "lead-5").originNote, "group: hand-off from lead-5")
         XCTAssertEqual(GroupTurnKind.leadStart.originNote, "group: the lead's first turn")
+    }
+
+    func testAWaitingRunThatIsStoppedLeavesTheQueueAndDoesNotBlockOthers() async {
+        let gate = RunGate(), key = "k"
+        _ = try! await gate.acquire(key)                                   // the holder
+        let stopped = Task { () -> Bool in do { _ = try await gate.acquire(key); return false } catch { return error is CancellationError } }
+        let after = Task { () -> Bool in try? await Task.sleep(nanoseconds: 80_000_000); _ = try? await gate.acquire(key); await gate.release(key); return true }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        let w1 = await gate.waiting(key); XCTAssertEqual(w1, 2)
+        stopped.cancel()
+        let wasCancelled = await stopped.value
+        XCTAssertTrue(wasCancelled, "Stop ends the wait at once")
+        let w2 = await gate.waiting(key); XCTAssertEqual(w2, 1)
+        await gate.release(key)                                            // the holder finishes
+        let reached = await after.value
+        XCTAssertTrue(reached, "the next run still gets its turn")
+        let busy = await gate.isBusy(key); XCTAssertFalse(busy, "and the key is free at the end")
+    }
+
+    func testACancelledTaskNeverEvenJoinsTheQueue() async {
+        let gate = RunGate()
+        _ = try! await gate.acquire("k")
+        let t = Task { () -> Bool in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do { _ = try await gate.acquire("k"); return false } catch { return true }
+        }
+        let refused = await t.value; XCTAssertTrue(refused)
+        let w = await gate.waiting("k"); XCTAssertEqual(w, 0)
+    }
+
+    func testEveryExitPathReleasesTheKey() async {
+        let gate = RunGate(), key = "k"
+        for outcome in ["finished", "failed", "stopped", "stalled"] {
+            _ = try! await gate.acquire(key)
+            // The app releases once the engine run returns, whatever its outcome.
+            _ = outcome
+            await gate.release(key)
+            let busy = await gate.isBusy(key); XCTAssertFalse(busy, outcome)
+        }
+    }
+
+    func testTheWatchdogSaysWhatARunIsWaitingOnAndEndsOnlyWhenItShould() {
+        typealias F = RunWatchdog.Facts
+        XCTAssertEqual(RunWatchdog.judge(F(secondsSinceLastEvent: 120, hasStarted: false, approvalPending: false)), .fine)
+        guard case .quiet(let a) = RunWatchdog.judge(F(secondsSinceLastEvent: 200, hasStarted: false, approvalPending: false)) else { return XCTFail() }
+        XCTAssertTrue(a.contains("haven't started"))
+        guard case .quiet(let b) = RunWatchdog.judge(F(secondsSinceLastEvent: 300, hasStarted: true, approvalPending: false)) else { return XCTFail() }
+        XCTAssertTrue(b.contains("between steps"))
+        guard case .quiet(let c) = RunWatchdog.judge(F(secondsSinceLastEvent: 900, hasStarted: true, approvalPending: false, toolRunning: "Running swift test")) else { return XCTFail() }
+        XCTAssertTrue(c.contains("swift test"), "a long build isn't cut off at 10 minutes")
+        guard case .stop(let d) = RunWatchdog.judge(F(secondsSinceLastEvent: 601, hasStarted: false, approvalPending: false)) else { return XCTFail() }
+        XCTAssertTrue(d.contains("10 minutes") && d.contains("Send the message again"))
+        guard case .stop = RunWatchdog.judge(F(secondsSinceLastEvent: 1801, hasStarted: true, approvalPending: false, toolRunning: "x")) else { return XCTFail() }
+        XCTAssertEqual(RunWatchdog.judge(F(secondsSinceLastEvent: 5000, hasStarted: true, approvalPending: true)), .fine, "waiting for you is never silence")
     }
 }

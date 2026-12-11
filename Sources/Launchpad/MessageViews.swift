@@ -219,7 +219,7 @@ struct BotMessageView: View {
                     if let poll = message.poll { PollView(poll: poll, messageId: message.id, chatId: chatId) }
 
                     if live {
-                        TypingIndicator(label: activeStep.map { StepLabel.describe($0).text } ?? (message.text.isEmpty ? "Thinking…" : nil))
+                        TypingIndicator(label: model.stallNotes[message.id] ?? activeStep.map { StepLabel.describe($0).text } ?? (message.text.isEmpty ? "Thinking…" : nil))
                     } else if !message.text.isEmpty {
                         FileMentionChips(message: message, chatId: chatId)
                     }

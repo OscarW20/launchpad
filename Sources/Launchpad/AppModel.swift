@@ -1500,6 +1500,9 @@ final class AppModel {
     static let browserLog = Logger(subsystem: "Launchpad", category: "browser")
     static let runLog = Logger(subsystem: "Launchpad", category: "runs")
     let runGate = RunGate()
+    var lastEventAt: [String: Date] = [:]
+    /// A quiet run's "what it's waiting on" line, by the reply's message id (shown on the bubble).
+    var stallNotes: [String: String] = [:]
     var runMeta: [String: (origin: String, resumed: Bool, queuedBehind: Int, started: Date, chat: String, bot: String)] = [:]
     var blankLines: [String: String] = [:]
 
@@ -1565,7 +1568,12 @@ final class AppModel {
             }
         }
         let gateKey = RunGate.key(chatId: chatId, botId: bot.id)
-        let queuedBehind = await runGate.acquire(gateKey)
+        let queuedBehind: Int
+        do { queuedBehind = try await runGate.acquire(gateKey) } catch {
+            // Stopped while waiting its turn: it never started, and holds nothing.
+            let m = ChatMessage(role: .bot, botId: bot.id, status: .stopped)
+            return m
+        }
         let startedAt = Date()
         runMeta[runId] = (context.origin + (context.backup != nil ? " (backup brain)" : ""), session != nil, queuedBehind, startedAt, chatId, bot.id)
         let run = await streamRun(invocation, chatId: chatId, runId: runId, bot: bot, setup: setup, isSide: false)
@@ -1752,7 +1760,33 @@ final class AppModel {
             }
         }
 
+        // Watchdog: a run that sends nothing says what it's waiting on after 3 minutes, and is ended after 10 (30 while a step runs).
+        lastEventAt[runId] = Date()
+        let dog = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard let self, let last = self.lastEventAt[runId], let run = self.live[chatId]?.first(where: { $0.id == runId }) else { continue }
+                let m = run.builder.message
+                let facts = RunWatchdog.Facts(secondsSinceLastEvent: Date().timeIntervalSince(last),
+                                              hasStarted: !m.steps.isEmpty || !m.text.isEmpty,
+                                              approvalPending: run.approvals.contains { $0.state == .pending },
+                                              toolRunning: run.builder.activeStep.map { StepLabel.describe($0).text })
+                switch RunWatchdog.judge(facts) {
+                case .fine: self.stallNotes[messageId] = nil
+                case .quiet(let note): self.stallNotes[messageId] = note
+                case .stop(let reason):
+                    Self.runLog.error("run stalled and stopped: bot=\(botId, privacy: .public) chat=\(chatId, privacy: .public) run=\(runId, privacy: .public) \(reason, privacy: .public)")
+                    self.append(ChatMessage(role: .notice, text: "\(bot.name): \(reason)"), to: chatId)
+                    self.stallNotes[messageId] = nil
+                    handle.cancel()
+                    return
+                }
+            }
+        }
+        defer { dog.cancel(); lastEventAt[runId] = nil; stallNotes[messageId] = nil }
+
         for await event in handle.events {
+            lastEventAt[runId] = Date()
             switch event {
             case .usage(let report): usage = usageStore.record(report)
             case .cost(let usd): usage = usageStore.recordCost(CostTracker.reply(total: usd, prior: priorTotal))

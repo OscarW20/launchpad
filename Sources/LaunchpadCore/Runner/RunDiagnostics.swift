@@ -3,20 +3,40 @@ import Foundation
 /// Runs of one bot in one chat go one at a time. A second run of the same bot in the same chat while the first is going would resume the
 /// same session at the same moment, which is how Claude Code can answer "done" having done nothing. The second waits its turn here.
 public actor RunGate {
+    private struct Waiter { let id: Int; let continuation: CheckedContinuation<Void, Error> }
     private var held: Set<String> = []
-    private var waiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private var waiters: [String: [Waiter]] = [:]
+    private var nextId = 0
 
     public init() {}
 
     public static func key(chatId: String, botId: String) -> String { chatId + "\u{1F}" + botId }
 
     /// Waits until no other run holds `key`, then holds it. Returns how many runs were ahead of this one (0 = it didn't wait).
+    /// If the waiting task is cancelled (you pressed Stop), it leaves the queue and throws instead of waiting for a run that may never end;
+    /// it doesn't hold the key then, so it must not call `release`.
     @discardableResult
-    public func acquire(_ key: String) async -> Int {
+    public func acquire(_ key: String) async throws -> Int {
+        try Task.checkCancellation()
         guard held.contains(key) else { held.insert(key); return 0 }
         let ahead = (waiters[key]?.count ?? 0) + 1
-        await withCheckedContinuation { waiters[key, default: []].append($0) }
+        nextId += 1
+        let id = nextId
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                waiters[key, default: []].append(Waiter(id: id, continuation: c))
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(key: key, id: id) }
+        }
         return ahead
+    }
+
+    private func cancelWaiter(key: String, id: Int) {
+        guard var queue = waiters[key], let i = queue.firstIndex(where: { $0.id == id }) else { return }
+        let w = queue.remove(at: i)
+        waiters[key] = queue.isEmpty ? nil : queue
+        w.continuation.resume(throwing: CancellationError())
     }
 
     /// Lets the next waiting run for `key` go (or frees the key).
@@ -24,13 +44,54 @@ public actor RunGate {
         if var queue = waiters[key], !queue.isEmpty {
             let next = queue.removeFirst()
             waiters[key] = queue.isEmpty ? nil : queue
-            next.resume()          // the key stays held, now by the next run
+            next.continuation.resume()          // the key stays held, now by the next run
         } else {
             held.remove(key)
         }
     }
 
     public func isBusy(_ key: String) -> Bool { held.contains(key) }
+    public func waiting(_ key: String) -> Int { waiters[key]?.count ?? 0 }
+}
+
+/// What a run that has gone quiet is waiting on, from what the app knows. Pure rules; the app asks every few seconds.
+public enum RunWatchdog {
+    public static let quietAfter: TimeInterval = 180
+    public static let stopAfter: TimeInterval = 600
+    /// A step that is running (a build, a test suite) is allowed much longer before the run counts as stuck.
+    public static let stopAfterWhileStepRuns: TimeInterval = 1800
+
+    public enum Verdict: Equatable, Sendable {
+        case fine
+        /// Quiet for a while: say what it's waiting on, with Stop.
+        case quiet(String)
+        /// Quiet too long: end it with this reason.
+        case stop(String)
+    }
+
+    public struct Facts: Sendable {
+        public var secondsSinceLastEvent: TimeInterval
+        public var hasStarted: Bool            // any step or text yet
+        public var approvalPending: Bool       // a card is waiting for you
+        public var toolRunning: String?        // title of the step in progress, if any
+        public init(secondsSinceLastEvent: TimeInterval, hasStarted: Bool, approvalPending: Bool, toolRunning: String? = nil) {
+            self.secondsSinceLastEvent = secondsSinceLastEvent; self.hasStarted = hasStarted; self.approvalPending = approvalPending; self.toolRunning = toolRunning
+        }
+    }
+
+    public static func judge(_ f: Facts) -> Verdict {
+        // Waiting for you is not silence, and is never cut off.
+        if f.approvalPending { return .fine }
+        let t = f.secondsSinceLastEvent
+        guard t >= quietAfter else { return .fine }
+        let mins = Int(t / 60)
+        let what: String
+        if let tool = f.toolRunning { what = "still running a step (\(tool))" }
+        else if !f.hasStarted { what = "its tools or the engine haven't started: nothing has come back" }
+        else { what = "the engine has gone quiet between steps" }
+        if t >= (f.toolRunning == nil ? stopAfter : stopAfterWhileStepRuns) { return .stop("Nothing came back for \(mins) minutes (\(what)), so Launchpad stopped it. Send the message again.") }
+        return .quiet("Quiet for \(mins) min: \(what). You can Stop it.")
+    }
 }
 
 /// What the app writes to its log (never the chat) about a reply that ended with no text, so it can be diagnosed afterwards.

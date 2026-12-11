@@ -136,7 +136,7 @@ public final class ClaudeStreamParser: StreamParser {
             let isError = obj["is_error"] as? Bool ?? false
             let subtype = obj["subtype"] as? String ?? ""
             if !isError && subtype == "success" {
-                events.append(.finished(resultText: obj["result"] as? String))
+                events.append(.finished(resultText: Self.finishText(obj)))
             } else {
                 var message = (obj["result"] as? String) ?? ""
                 if message.isEmpty, let errors = obj["errors"] as? [String] { message = errors.joined(separator: "\n") }
@@ -149,6 +149,26 @@ public final class ClaudeStreamParser: StreamParser {
         default:
             return []
         }
+    }
+
+    /// The result's text, or when it has none, why: a reply that hit its length limit, was declined, ended while waiting on a tool, or had
+    /// tool requests denied used to end as an empty bubble. (`MessageBuilder` only uses this when the reply has no text of its own.)
+    static func finishText(_ obj: [String: Any]) -> String? {
+        let text = (obj["result"] as? String) ?? ""
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return text }
+        var reasons: [String] = []
+        if let denials = obj["permission_denials"] as? [[String: Any]], !denials.isEmpty {
+            let names = Array(Set(denials.compactMap { $0["tool_name"] as? String })).sorted()
+            reasons.append("\(denials.count) tool request\(denials.count == 1 ? " was" : "s were") refused" + (names.isEmpty ? "" : " (\(names.prefix(4).joined(separator: ", ")))") + ", so there was nothing to say.")
+        }
+        switch obj["stop_reason"] as? String {
+        case "max_tokens": reasons.append("The reply hit its length limit before any text.")
+        case "refusal": reasons.append("Claude declined to answer.")
+        case "tool_use": reasons.append("The turn ended while it was still waiting on a tool.")
+        case "pause_turn": reasons.append("The turn was paused before it wrote anything.")
+        default: break
+        }
+        return reasons.isEmpty ? nil : reasons.joined(separator: " ")
     }
 
     static func resultText(_ content: Any?) -> String? {

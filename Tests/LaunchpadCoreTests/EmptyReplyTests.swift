@@ -40,3 +40,23 @@ final class EmptyReplyTests: XCTestCase {
         XCTAssertFalse(ChatMessage(role: .user, text: "").isBlankReply)
     }
 }
+
+final class EmptyResultReasonTests: XCTestCase {
+    func run(_ resultLine: String) -> ChatMessage {
+        let p = ClaudeStreamParser(); var b = MessageBuilder(botId: "x")
+        for e in p.parse(line: resultLine) { b.apply(e) }
+        return b.message
+    }
+    func testAnEmptySuccessSaysWhyInsteadOfLeavingABlankBubble() {
+        let m1 = run(#"{"type":"result","subtype":"success","is_error":false,"stop_reason":"max_tokens","result":"","total_cost_usd":0.1}"#)
+        XCTAssertTrue(m1.text.contains("length limit"))
+        let m2 = run(#"{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","result":"","permission_denials":[{"tool_name":"WebSearch"},{"tool_name":"WebSearch"}]}"#)
+        XCTAssertTrue(m2.text.contains("2 tool requests were refused") && m2.text.contains("WebSearch"), m2.text)
+        XCTAssertTrue(run(#"{"type":"result","subtype":"success","is_error":false,"stop_reason":"refusal","result":""}"#).text.contains("declined"))
+        XCTAssertTrue(run(#"{"type":"result","subtype":"success","is_error":false,"stop_reason":"tool_use","result":""}"#).text.contains("waiting on a tool"))
+    }
+    func testNormalResultsAreUntouched() {
+        XCTAssertEqual(run(#"{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","result":"Done."}"#).text, "Done.")
+        XCTAssertEqual(run(#"{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","result":""}"#).text, "", "no reason known: the app's blank-reply note takes over")
+    }
+}

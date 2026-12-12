@@ -2285,3 +2285,14 @@ So a designer can show a design instead of a file path.
 ## 2026-12-12: Run timeline in the log (chat stall hunt)
 - For the "bots sit still" report: every run now logs its timeline (category `timeline`): time waiting its turn, setup, browser, undo snapshot before and after, engine start, first event, each step's start and end, silences over 30 s (SLOW), and the steps still open when the watchdog speaks. Step titles only, never the bot's words. `RunTimeline` (Core), 4 tests, 940 total, 0 failures.
 - Measured and ruled out on this Mac: the undo snapshot of the frontend bot folder (0.07 s) and the Playwright MCP start (0-1 s). No cause found yet, no revert made; findings in `workspace/chat-stall-backend.md`.
+
+## Runs end when the engine's result is in (Frontend, 2026-12-12)
+
+Oscar's 11:23 pm screenshot (chat-stall brief): Members showed Frontend "Checking the project history, 4 min" and the composer said Working, while the bubble above already held Frontend's complete summary with its cost label (≈ $1.5).
+- **What it proves:** the cost label comes from the engine's final result event, so the result had arrived. The run was still "live" because `EngineRunner.execute` only ends the stream when the engine process exits (`process.waitUntilExit()`), not when the result arrives. So a process that lingers after its result keeps the chat "working", the gate held and the next message queued, for as long as it lingers. The UI wasn't hiding a live bubble; the run just never ended. The last step in Members was the last step the bot ran before writing its summary.
+- **Reproduced:** `testARunEndsSoonAfterTheResultEvenIfTheEngineLingers` (a fake engine that prints its result then sleeps 60 s). On the old code that run lasts the full 60 s.
+- **Fix:** after the final result, the process gets `lingerGrace` (10 s) to exit by itself; then it's ended (SIGTERM, SIGKILL 3 s later). Only the engine process is ended, not its children, same as a normal exit. Nothing is lost: the reply, cost and session are already in.
+- **Evidence for next time:** when it has to do that, the app logs one line (category `runs`): `engine still running Ns after its result (pid, run id); ended it. Under it: <child commands>`. That names what held the engine open.
+- **Why Frontend most:** unproven. Most likely it leaves a background job running (dev server on :3100, test watcher, browser) that the engine waits on at exit. The log line will say.
+- **Not proven:** which commit introduced the lingering. The gate, watchdog, blank-reply labels and `post_image` aren't in this path (they act after the stream ends or on the message). Candidates remain the Playwright/CDP-proxy changes and anything that changed how engines exit.
+- **Tests:** 2 new in `EngineRunnerTests`; suite 938, 0 failures, 4 skips.

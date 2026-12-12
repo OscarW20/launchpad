@@ -1613,6 +1613,13 @@ final class AppModel {
         // One run of a bot per chat at a time: a second would resume the same session while the first is still using it.
         invocation.runTag = runId
         if var tl = timelines[runId] { let l = tl.spawned(now: Date()); timelines[runId] = tl; Self.timelineLog.notice("\(l, privacy: .public)") }
+        if runner.onLingered == nil {
+            // The engine had sent its final result but kept running: the app ended it. Log what was still running under it, which is
+            // what was holding the engine open (a dev server, a tool server, a background job).
+            runner.onLingered = { inv, pid, after, children in
+                Self.runLog.error("engine still running \(Int(after), privacy: .public)s after its result (pid \(pid, privacy: .public), run \(inv.runTag ?? "?", privacy: .public)); ended it. Under it: \(children, privacy: .public)")
+            }
+        }
         if runner.onBlankResult == nil {
             runner.onBlankResult = { [weak self] inv, line in
                 guard let tag = inv.runTag else { return }

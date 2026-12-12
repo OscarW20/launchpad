@@ -28,6 +28,14 @@ public final class EngineRunner: @unchecked Sendable {
     /// Called when the engine reported success but wrote no text, with its raw result line (the app logs it, never shows it).
     public var onBlankResult: (@Sendable (EngineInvocation, String) -> Void)?
 
+    /// How long the engine process may keep running after it has sent its final result before the app ends it. The reply, its cost and
+    /// its session are all in by then; a process that lingers (waiting on a tool server or a background job it started) would otherwise
+    /// keep the chat "working" for as long as it likes.
+    public var lingerGrace: TimeInterval = 10
+    /// Called when a process was still running `after` seconds after its result: the invocation, the process id, how long it had
+    /// lingered, and the commands of its child processes then (so the app can log what was holding it).
+    public var onLingered: (@Sendable (EngineInvocation, Int32, Double, String) -> Void)?
+
     public var onProcessStart: (@Sendable (EngineInvocation, Int32) -> Void)?
 
     public init(locator: CLILocator = CLILocator()) {
@@ -44,8 +52,10 @@ public final class EngineRunner: @unchecked Sendable {
 
         let onStart = onProcessStart
         let onBlank = onBlankResult
+        let grace = lingerGrace
+        let onLinger = onLingered
         Self.spawnThread { [locator] in
-            Self.execute(invocation, locator: locator, state: state, onStart: onStart, onBlank: onBlank, emit: { cont.yield($0) })
+            Self.execute(invocation, locator: locator, state: state, onStart: onStart, onBlank: onBlank, lingerGrace: grace, onLingered: onLinger, emit: { cont.yield($0) })
             cont.finish()
         }
         cont.onTermination = { reason in
@@ -61,7 +71,7 @@ public final class EngineRunner: @unchecked Sendable {
         t.start()
     }
 
-    private static func execute(_ inv: EngineInvocation, locator: CLILocator, state: RunState, onStart: (@Sendable (EngineInvocation, Int32) -> Void)? = nil, onBlank: (@Sendable (EngineInvocation, String) -> Void)? = nil, emit: @escaping (RunEvent) -> Void) {
+    private static func execute(_ inv: EngineInvocation, locator: CLILocator, state: RunState, onStart: (@Sendable (EngineInvocation, Int32) -> Void)? = nil, onBlank: (@Sendable (EngineInvocation, String) -> Void)? = nil, lingerGrace: TimeInterval = 10, onLingered: (@Sendable (EngineInvocation, Int32, Double, String) -> Void)? = nil, emit: @escaping (RunEvent) -> Void) {
         if inv.engine == .local {
             guard let request = inv.local else {
                 emit(.failed(LocalModelErrors.badURL(nil)))
@@ -147,6 +157,27 @@ public final class EngineRunner: @unchecked Sendable {
             readDone.signal()
         }
 
+        // Once the final result is in the run is over, whatever the process does next. Give it a moment to exit by itself, then end it
+        // (SIGTERM, then SIGKILL): children it started are left alone, as when it exits normally.
+        let pid = process.processIdentifier
+        Self.spawnThread {
+            var since: Date?
+            while process.isRunning {
+                if gate.isTerminal {
+                    let start = since ?? Date()
+                    since = start
+                    let waited = Date().timeIntervalSince(start)
+                    if waited >= lingerGrace {
+                        onLingered?(inv, pid, waited, ProcessTree.describeDescendants(of: pid))
+                        process.terminate()
+                        Thread.sleep(forTimeInterval: 3)
+                        if process.isRunning { kill(pid, SIGKILL) }
+                        return
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+        }
         process.waitUntilExit()
         _ = readDone.wait(timeout: .now() + (state.isCancelled ? 0.5 : 3))
         _ = errDone.wait(timeout: .now() + 0.5)
@@ -235,6 +266,33 @@ enum ProcessTree {
         kill(root, sig)
     }
 
+    /// What's running under `pid`, as short command lines (for the log: what was holding the engine open). Never includes secrets from the
+    /// environment, only the commands, and each is cut short.
+    static func describeDescendants(of pid: Int32, limit: Int = 12) -> String {
+        var all: [Int32] = []
+        var frontier = [pid]
+        while let next = frontier.popLast() {
+            let kids = children(of: next)
+            all.append(contentsOf: kids)
+            frontier.append(contentsOf: kids)
+        }
+        guard !all.isEmpty else { return "no child processes" }
+        let lines: [String] = all.sorted().prefix(limit).map { child in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/ps")
+            p.arguments = ["-o", "command=", "-p", String(child)]
+            let out = Pipe()
+            p.standardOutput = out
+            p.standardError = FileHandle.nullDevice
+            guard (try? p.run()) != nil else { return "\(child)" }
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            let cmd = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            return "\(child): \(String(cmd.prefix(110)))"
+        }
+        return lines.joined(separator: " | ") + (all.count > limit ? " | +\(all.count - limit) more" : "")
+    }
+
     static func children(of pid: Int32) -> [Int32] {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
@@ -274,6 +332,9 @@ final class EmitGate: @unchecked Sendable {
             emit(event)
         }
     }
+
+    /// The final result has been passed on.
+    var isTerminal: Bool { lock.lock(); defer { lock.unlock() }; return terminal }
 
     /// Stops passing events on; returns whether the run already finished and any engine error.
     func close() -> (Bool, String?) {

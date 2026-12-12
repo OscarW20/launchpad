@@ -15,7 +15,7 @@ final class EngineRunnerTests: XCTestCase {
     }
 
     /// Writes an executable script that prints `lines`, then exits with `exitCode`.
-    private func fakeCLI(_ name: String, lines: [String], stderr: String = "", exitCode: Int = 0, sleepBefore: Double = 0) throws -> URL {
+    private func fakeCLI(_ name: String, lines: [String], stderr: String = "", exitCode: Int = 0, sleepBefore: Double = 0, lingerAfterOutput: Double = 0) throws -> URL {
         let data = tmp.appendingPathComponent("\(name).out")
         try (lines.joined(separator: "\n") + "\n").write(to: data, atomically: true, encoding: .utf8)
         let script = """
@@ -26,6 +26,7 @@ final class EngineRunnerTests: XCTestCase {
         \(sleepBefore > 0 ? "sleep \(sleepBefore)" : "")
         cat "\(data.path)"
         \(stderr.isEmpty ? "" : "echo '\(stderr)' >&2")
+        \(lingerAfterOutput > 0 ? "sleep \(lingerAfterOutput)" : "")
         exit \(exitCode)
         """
         let url = tmp.appendingPathComponent(name)
@@ -61,6 +62,35 @@ final class EngineRunnerTests: XCTestCase {
         let cwd = try String(contentsOf: tmp.appendingPathComponent("claude.cwd"), encoding: .utf8)
         XCTAssertEqual(URL(fileURLWithPath: cwd.trimmingCharacters(in: .whitespacesAndNewlines)).resolvingSymlinksInPath().path,
                        tmp.resolvingSymlinksInPath().path)
+    }
+
+    /// The 2026-12-12 stall: the engine printed its final result (the reply and its cost were on screen) but the process didn't exit, so the
+    /// run stayed "working" for as long as it lingered. Once the result is in, the run must end shortly after, whatever the process does.
+    func testARunEndsSoonAfterTheResultEvenIfTheEngineLingers() async throws {
+        let cli = try fakeCLI("claude", lines: Fixtures.claudeToolRun, lingerAfterOutput: 60)
+        let runner = EngineRunner(locator: CLILocator(overrides: [.claude: cli.path]))
+        runner.lingerGrace = 1
+        var lingered: (pid: Int32, after: Double, children: String)?
+        runner.onLingered = { _, pid, after, children in lingered = (pid, after, children) }
+        let started = Date()
+        let events = await collect(runner.run(invocation(.claude)))
+        let took = Date().timeIntervalSince(started)
+        XCTAssertEqual(events.last, .finished(resultText: "Done."), "the result still counts as the run's end")
+        XCTAssertLessThan(took, 15, "it didn't wait for the 60 s the engine lingered")
+        XCTAssertNotNil(lingered, "the app is told, so it can log what was left running")
+        // What was still running under it (the `sleep`): at least its process id; the command too wherever `ps` may run.
+        XCTAssertNotEqual(lingered?.children, "no child processes", "\(lingered?.children ?? "")")
+    }
+
+    func testARunThatExitsNormallyIsNotCutShort() async throws {
+        let cli = try fakeCLI("claude", lines: Fixtures.claudeToolRun)
+        let runner = EngineRunner(locator: CLILocator(overrides: [.claude: cli.path]))
+        runner.lingerGrace = 1
+        var lingered = false
+        runner.onLingered = { _, _, _, _ in lingered = true }
+        let events = await collect(runner.run(invocation(.claude)))
+        XCTAssertEqual(events.last, .finished(resultText: "Done."))
+        XCTAssertFalse(lingered)
     }
 
     func testMessageBuilderFromRealRun() async throws {

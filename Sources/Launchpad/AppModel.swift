@@ -121,6 +121,8 @@ struct TurnContext {
     var origin = "your message"
     /// How many runs of this bot in this chat were ahead of it at the gate.
     var queuedBehind = 0
+    /// How long it waited at the gate.
+    var waitedSeconds: TimeInterval = 0
 }
 
 /// Scroll a chat to a message (pinned bar, saved messages, ⌘K).
@@ -1502,6 +1504,15 @@ final class AppModel {
     static let browserLog = Logger(subsystem: "Launchpad", category: "browser")
     static let runLog = Logger(subsystem: "Launchpad", category: "runs")
     let runGate = RunGate()
+    var timelines: [String: RunTimeline] = [:]
+    static let timelineLog = Logger(subsystem: "Launchpad", category: "timeline")
+    /// Records one pre- or post-engine phase of a run in its timeline and the log (always when slow, otherwise only if over a second).
+    func tick(_ runId: String, _ name: String, _ seconds: TimeInterval) {
+        guard var tl = timelines[runId] else { return }
+        let line = tl.phase(name, seconds: seconds, now: Date())
+        timelines[runId] = tl
+        if seconds >= 1 { Self.timelineLog.notice("\(line, privacy: .public)") }
+    }
     var lastEventAt: [String: Date] = [:]
     /// A quiet run's "what it's waiting on" line, by the reply's message id (shown on the bubble).
     var stallNotes: [String: String] = [:]
@@ -1523,6 +1534,7 @@ final class AppModel {
         let waitId = UUID().uuidString
         if await runGate.isBusy(gateKey) { queuedRuns[waitId] = (chatId, original.id) }   // the working lists say "waiting for its earlier reply"
         let queuedBehind: Int
+        let waitBegan = Date()
         do { queuedBehind = try await runGate.acquire(gateKey) } catch {
             // Stopped while waiting its turn: it never started, and holds nothing.
             queuedRuns[waitId] = nil
@@ -1531,6 +1543,7 @@ final class AppModel {
         queuedRuns[waitId] = nil
         var held = context
         held.queuedBehind = queuedBehind
+        held.waitedSeconds = Date().timeIntervalSince(waitBegan)
         let reply = await runBotTurnHeld(chatId: chatId, bot: original, prompt: prompt, allowFreshRetry: allowFreshRetry, context: held)
         await runGate.release(gateKey)
         return reply
@@ -1544,8 +1557,14 @@ final class AppModel {
         let bot = context.backup.map { original.running(on: $0) } ?? original
         let history = messages(for: chatId)
         let runId = UUID().uuidString.lowercased()
+        // The timeline of this run goes to the log (category "timeline"): which phase took how long, so a run that "does nothing" says where.
+        timelines[runId] = RunTimeline(runId: runId, bot: bot.id)
+        if context.waitedSeconds > 0.05 { tick(runId, "waiting its turn", context.waitedSeconds) }
+        var mark = Date()
         var setup = prepareRun(for: bot, chat: meta, runId: runId)
+        tick(runId, "setup", Date().timeIntervalSince(mark)); mark = Date()
         if setup.refusal == nil { await attachSharedBrowser(&setup, bot: bot) }
+        tick(runId, "browser", Date().timeIntervalSince(mark))
         if let refusal = setup.refusal {
             let m = ChatMessage(role: .bot, botId: bot.id, status: .failed, failure: RunFailure(kind: .unknown, message: refusal))
             append(m, to: chatId)
@@ -1578,9 +1597,11 @@ final class AppModel {
         let botId = bot.id
         var snapshot: String?
         if let snaps {
+            let began = Date()
             snapshot = await Task.detached(priority: .userInitiated) {
                 snaps.take(botId: botId, folder: folder)
             }.value
+            tick(runId, "undo snapshot (before)", Date().timeIntervalSince(began))
         }
 
         var invocation = EngineCommand.invocation(
@@ -1591,6 +1612,7 @@ final class AppModel {
         activity.record(.started, bot: bot.id, chat: chatId, "Started on: \(prompt)")
         // One run of a bot per chat at a time: a second would resume the same session while the first is still using it.
         invocation.runTag = runId
+        if var tl = timelines[runId] { let l = tl.spawned(now: Date()); timelines[runId] = tl; Self.timelineLog.notice("\(l, privacy: .public)") }
         if runner.onBlankResult == nil {
             runner.onBlankResult = { [weak self] inv, line in
                 guard let tag = inv.runTag else { return }
@@ -1601,7 +1623,7 @@ final class AppModel {
         let startedAt = Date()
         runMeta[runId] = (context.origin + (context.backup != nil ? " (backup brain)" : ""), session != nil, queuedBehind, startedAt, chatId, bot.id)
         let run = await streamRun(invocation, chatId: chatId, runId: runId, bot: bot, setup: setup, isSide: false)
-        defer { runMeta[runId] = nil; blankLines[runId] = nil }
+        defer { runMeta[runId] = nil; blankLines[runId] = nil; timelines[runId] = nil }
         if setup.computer { releaseApps(of: bot.id) }
 
         if run.builder.message.isBlankReply || (run.builder.message.status == .done && run.builder.message.text.isEmpty && run.builder.message.steps.isEmpty) {
@@ -1615,9 +1637,11 @@ final class AppModel {
 
         var changed: [String] = []
         if let snapshot, let snaps {
+            let began = Date()
             changed = await Task.detached(priority: .userInitiated) {
                 snaps.changes(botId: botId, folder: folder, since: snapshot)
             }.value
+            tick(runId, "undo snapshot (after)", Date().timeIntervalSince(began))
         }
 
         let builder = run.builder
@@ -1796,7 +1820,11 @@ final class AppModel {
                                               toolRunning: run.builder.activeStep.map { StepLabel.describe($0).text })
                 switch RunWatchdog.judge(facts) {
                 case .fine: self.stallNotes[messageId] = nil
-                case .quiet(let note): self.stallNotes[messageId] = note
+                case .quiet(let note):
+                    if self.stallNotes[messageId] == nil, let tl = self.timelines[runId] {
+                        Self.timelineLog.error("run \(runId.prefix(8), privacy: .public) \(botId, privacy: .public) quiet: \(note, privacy: .public) open steps: \(tl.stillRunning(now: Date()).joined(separator: "; "), privacy: .public)")
+                    }
+                    self.stallNotes[messageId] = note
                 case .stop(let reason):
                     Self.runLog.error("run stalled and stopped: bot=\(botId, privacy: .public) chat=\(chatId, privacy: .public) run=\(runId, privacy: .public) \(reason, privacy: .public)")
                     self.append(ChatMessage(role: .notice, text: "\(bot.name): \(reason)"), to: chatId)
@@ -1810,6 +1838,19 @@ final class AppModel {
 
         for await event in handle.events {
             lastEventAt[runId] = Date()
+            if var tl = timelines[runId] {
+                let k2: RunTimeline.Kind
+                switch event {
+                case .stepStarted(let id, _, let title, _): k2 = .stepStarted(id: id, title: title)
+                case .stepFinished(let id, _, let failed): k2 = .stepFinished(id: id, failed: failed)
+                case .finished: k2 = .finished
+                default: k2 = .other
+                }
+                for l in tl.event(k2, now: Date()) where l.contains("SLOW") || l.contains("silent") || l.contains("first event") || l.contains("finished") {
+                    Self.timelineLog.notice("\(l, privacy: .public)")
+                }
+                timelines[runId] = tl
+            }
             switch event {
             case .usage(let report): usage = usageStore.record(report)
             case .cost(let usd): usage = usageStore.recordCost(CostTracker.reply(total: usd, prior: priorTotal))

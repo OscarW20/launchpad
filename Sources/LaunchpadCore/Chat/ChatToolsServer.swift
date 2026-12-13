@@ -18,6 +18,8 @@ public final class ChatToolsServer {
     public static let claimLifetime: TimeInterval = 900
     /// The longest a problem report is (it's a one-line notice).
     public static let problemLimit = 400
+    /// How long `send_to_group` waits for the app to say what happened to a send.
+    public static var sendWait: TimeInterval = 20
 
     public let config: ChatToolsConfig
     private let fm: FileManager
@@ -233,8 +235,24 @@ public final class ChatToolsServer {
         let reply = (args["reply_expected"] as? Bool) ?? true
         var a = ChatAction(tool: .sendToGroup, groupSend: GroupSendRequest(target: target, message: message, files: files, replyExpected: reply))
         a.at = now()
-        guard append(a) else { return ("Couldn't send that right now.", true) }
-        return ("Sent to #\(name) (or waiting for the user's OK there, if this group asks first).\(reply ? " Its answer arrives in this chat." : "") End your reply with one short line.", false)
+        guard append(a) else { return ("Couldn't send that right now. Nothing was sent: don't tell the user it was.", true) }
+        // The app plans the send (folders, limits, approval) within a moment: wait for what really happened and tell the bot, so it never
+        // reports a send that didn't happen.
+        guard let actions = config.actionsFile, let id = a.groupSend?.id else { return ("Nothing was sent.", true) }
+        let file = GroupSendOutcome.file(actionsFile: actions, id: id)
+        var waited: TimeInterval = 0
+        while waited < Self.sendWait {
+            if let o = GroupSendOutcome.read(file, fileManager: fm) {
+                try? fm.removeItem(at: file)
+                switch o.status {
+                case "sent": return ("Sent to #\(name). \(o.text)\(reply ? " Its answer arrives in this chat." : "") End your reply with one short line.", false)
+                case "held": return ("NOT sent yet: \(o.text) It goes only if the user taps Send; tell them it's waiting, not that it was sent. End your reply with one short line.", false)
+                default: return ("NOT sent: \(o.text) Fix that and call send_to_group again; don't tell the user it was sent.", true)
+                }
+            }
+            sleep(0.25); waited += 0.25
+        }
+        return ("Not confirmed: the app hasn't said whether it went. Don't tell the user it was sent; say it's unconfirmed and that they can check the chat for a notice.", true)
     }
 
     private func opt(_ v: Any?) -> String? {

@@ -146,17 +146,55 @@ final class GroupTransferTests: XCTestCase {
 
     // MARK: The tool
 
+    /// A tool server whose wait is stood in for by the app: the first time it sleeps, the app's answer (if any) appears next to the actions file.
+    func server(_ actions: URL, groups: URL, answer: GroupSendOutcome?) -> ChatToolsServer {
+        ChatToolsServer(config: ChatToolsConfig(actionsFile: actions.path, botName: "Growth Lead", botId: "growth-lead", groupsFile: groups.path), sleep: { _ in
+            guard let answer, let last = (try? String(contentsOf: actions, encoding: .utf8))?.split(separator: "\n").last,
+                  let a = try? JSONCoding.decoder().decode(ChatAction.self, from: Data(last.utf8)), let id = a.groupSend?.id else { return }
+            answer.write(to: GroupSendOutcome.file(actionsFile: actions.path, id: id))
+        })
+    }
+
+    func testTheBotIsToldWhatReallyHappenedToASend() throws {
+        let dir = root.appendingPathComponent("t2"); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let groupsFile = dir.appendingPathComponent("groups.json"); GroupDirectory.write(reachable, to: groupsFile)
+        let actions = dir.appendingPathComponent("a.jsonl")
+        let refused = server(actions, groups: groupsFile, answer: GroupSendOutcome(status: "refused", text: "Can't send a.md: it isn't in your own folders.")).call("send_to_group", ["group": "dev oas", "message": "x", "files": ["/x/a.md"]])
+        XCTAssertTrue(refused.1, "a refusal is an error result"); XCTAssertTrue(refused.0.hasPrefix("NOT sent") && refused.0.contains("isn't in your own folders") && refused.0.contains("don't tell the user it was sent"), refused.0)
+        XCTAssertFalse(refused.0.hasPrefix("Sent"))
+        let held = server(actions, groups: groupsFile, answer: GroupSendOutcome(status: "held", text: "This group asks the user first.")).call("send_to_group", ["group": "dev oas", "message": "x"])
+        XCTAssertFalse(held.1); XCTAssertTrue(held.0.hasPrefix("NOT sent yet") && held.0.contains("not that it was sent"), held.0)
+        let silent = server(actions, groups: groupsFile, answer: nil).call("send_to_group", ["group": "dev oas", "message": "x"])
+        XCTAssertTrue(silent.1); XCTAssertTrue(silent.0.hasPrefix("Not confirmed") && silent.0.contains("Don't tell the user it was sent"), silent.0)
+    }
+
+    func testFilesInTheSharedFolderCanBeSentButSecretsStillCannot() throws {
+        let shared = paths.shared; try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let spec = shared.appendingPathComponent("oas-occasion-flow-spec.md"); try "# spec".write(to: spec, atomically: true, encoding: .utf8)
+        let env = shared.appendingPathComponent(".env"); try "A=1".write(to: env, atomically: true, encoding: .utf8)
+        let sendRoots = ChatImages.sendRoots(for: "growth-lead", groupId: "oas-growth", paths: paths)
+        XCTAssertTrue(sendRoots.contains(shared.path))
+        func plan(_ f: String) -> GroupTransfers.Plan {
+            transfers.plan(GroupSendRequest(target: "dev oas", message: "x", files: [f]), source: growth, bot: bot, messageId: "m", reachable: reachable, leadOf: lead, fullFreedom: true, ownRoots: sendRoots)
+        }
+        guard case .send = plan(spec.path) else { return XCTFail("a Shared file should go") }
+        guard case .refused(.badFile) = plan(env.path) else { return XCTFail("a key file still must not") }
+        guard case .refused(.badFile(_, let why)) = plan("/etc/hosts") else { return XCTFail() }
+        XCTAssertTrue(why.contains("own folders"))
+        XCTAssertFalse(ChatImages.roots(for: "growth-lead", groupId: nil, paths: paths).contains(shared.path), "post_image roots are unchanged")
+    }
+
     func testTheToolOnlyRecordsTheRequestAndChecksTheGroupName() throws {
         let dir = root.appendingPathComponent("t"); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let groupsFile = dir.appendingPathComponent("groups.json")
         GroupDirectory.write(reachable, to: groupsFile)
         let actions = dir.appendingPathComponent("a.jsonl")
-        let s = ChatToolsServer(config: ChatToolsConfig(actionsFile: actions.path, botName: "Growth Lead", botId: "growth-lead", groupsFile: groupsFile.path))
+        let s = server(actions, groups: groupsFile, answer: GroupSendOutcome(status: "sent", text: "Posted."))
         let bad = s.call("send_to_group", ["group": "nowhere", "message": "hi"])
         XCTAssertTrue(bad.1); XCTAssertTrue(bad.0.contains("#dev oas"), "the list comes back")
         XCTAssertFalse(FileManager.default.fileExists(atPath: actions.path), "nothing recorded")
         let ok = s.call("send_to_group", ["group": "Dev OAS", "message": "pick this up", "files": ["/x/a.md"]])
-        XCTAssertFalse(ok.1, ok.0)
+        XCTAssertFalse(ok.1, ok.0); XCTAssertTrue(ok.0.hasPrefix("Sent to #dev oas"), ok.0)
         let action = try JSONCoding.decoder().decode(ChatAction.self, from: Data(try String(contentsOf: actions, encoding: .utf8).split(separator: "\n")[0].utf8))
         XCTAssertEqual(action.tool, .sendToGroup); XCTAssertEqual(action.groupSend?.target, "Dev OAS"); XCTAssertEqual(action.groupSend?.replyExpected, true)
         XCTAssertTrue(s.call("send_to_group", ["group": "dev oas", "message": ""]).1)

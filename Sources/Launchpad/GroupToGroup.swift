@@ -63,8 +63,9 @@ extension AppModel {
     }
 
     /// A bot asked to send something to another group.
-    func handleGroupSend(_ request: GroupSendRequest, chatId: String, botId: String, messageId: String, autoAnswer: Bool = false) {
-        guard let meta = chat(chatId), let bot = bot(botId) else { return }
+    func handleGroupSend(_ request: GroupSendRequest, chatId: String, botId: String, messageId: String, autoAnswer: Bool = false, outcome: URL? = nil) {
+        func tell(_ status: String, _ text: String) { if let outcome { GroupSendOutcome(status: status, text: text).write(to: outcome) } }
+        guard let meta = chat(chatId), let bot = bot(botId) else { tell("refused", "The chat isn't available."); return }
         let source = meta.kind == .group ? group(meta.groupId) : nil
         let store = WorkspaceStore(paths: paths)
         let reachable = GroupDirectory.reachable(from: source?.id, groups: groups, bots: bots, workspaceOf: { store.workspaceId(forGroup: $0) })
@@ -81,17 +82,20 @@ extension AppModel {
         }
         let plan = groupTransfers.plan(request, source: source, bot: bot, messageId: messageId, reachable: reachable,
                                        leadOf: { self.group($0)?.lead }, fullFreedom: autoAnswer || approvalMode(for: source?.id) == .fullFreedom,
-                                       threadId: thread, isReply: isReply, ownRoots: ChatImages.roots(for: botId, groupId: source?.id, paths: paths))
+                                       threadId: thread, isReply: isReply, ownRoots: ChatImages.sendRoots(for: botId, groupId: source?.id, paths: paths))
         switch plan {
         case .refused(let e):
             append(ChatMessage(role: .notice, text: "\(bot.name) couldn't send that to another group: \(e.message)"), to: chatId)
+            tell("refused", e.message)
         case .needsApproval(let d):
             let notice = ChatMessage(role: .notice, text: "\(d.summary): “\(String(d.request.message.prefix(160)))”")
             GroupToGroup.shared.registerPending(request.id, d, sourceChat: chatId, noticeId: notice.id)
             append(notice, to: chatId)
             notifyNeedsYou(ReplyNotice(title: d.summary, body: String(d.request.message.prefix(120)), needsYou: true), chatId: chatId)
+            tell("held", "This group asks the user first, so #\(d.targetGroup.name) has not received it.")
         case .send(let d):
-            deliverGroupSend(d, from: chatId)
+            if deliverGroupSend(d, from: chatId) { tell("sent", "It has been posted there and its lead is starting on it.") }
+            else { tell("refused", "#\(d.targetGroup.name) has no chat to send to.") }
         }
     }
 
@@ -119,10 +123,11 @@ extension AppModel {
         }
     }
 
-    private func deliverGroupSend(_ d: GroupTransfers.Delivery, from sourceChat: String) {
+    @discardableResult
+    private func deliverGroupSend(_ d: GroupTransfers.Delivery, from sourceChat: String) -> Bool {
         guard let target = chats.first(where: { $0.kind == .group && $0.groupId == d.targetGroup.id }) else {
             append(ChatMessage(role: .notice, text: "#\(d.targetGroup.name) has no chat to send to."), to: sourceChat)
-            return
+            return false
         }
         let out = groupTransfers.deliver(d)
         var message = ChatMessage(role: .user, text: out.text)
@@ -130,6 +135,7 @@ extension AppModel {
         submit(message, prompt: out.prompt, to: target.id)
         let files = out.copiedFiles.isEmpty ? "" : " with \(out.copiedFiles.count) file\(out.copiedFiles.count == 1 ? "" : "s")"
         append(ChatMessage(role: .notice, text: "Sent to #\(d.targetGroup.name)\(files). Its lead's team will pick it up."), to: sourceChat)
+        return true
     }
 }
 #endif

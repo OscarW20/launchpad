@@ -8,6 +8,20 @@ import Foundation
 // to the other group, and produces the message to post there and the prompt that starts the target's lead like a normal mention.
 // The ledger of hops and daily counts lives in Launchpad's data folder, which bots can't write.
 
+/// What really happened to a send, written by the app next to the run's actions file and read by the tool, so the bot is told the truth
+/// in the same call: "sent", "held" (waiting for the user's Send) or "refused" (with the reason). Contains no secrets.
+public struct GroupSendOutcome: Codable, Equatable, Sendable {
+    public var status: String
+    public var text: String
+    public init(status: String, text: String) { self.status = status; self.text = text }
+
+    public static func file(actionsFile: String, id: String) -> URL { URL(fileURLWithPath: actionsFile + ".send-\(Slug.make(id)).json") }
+    public func write(to url: URL) { if let d = try? JSONEncoder().encode(self) { try? d.write(to: url, options: .atomic) } }
+    public static func read(_ url: URL, fileManager fm: FileManager = .default) -> GroupSendOutcome? {
+        fm.contents(atPath: url.path).flatMap { try? JSONDecoder().decode(GroupSendOutcome.self, from: $0) }
+    }
+}
+
 /// What a bot asked for with `send_to_group`.
 public struct GroupSendRequest: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: String

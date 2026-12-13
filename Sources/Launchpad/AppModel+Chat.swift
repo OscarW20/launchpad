@@ -51,7 +51,9 @@ extension AppModel {
             }
         }
         for request in result.routines { saveBotRoutine(request, chatId: chatId) }
-        for send in result.groupSends { handleGroupSend(send, chatId: chatId, botId: botId, messageId: messageId) }
+        for send in result.groupSends {
+            handleGroupSend(send, chatId: chatId, botId: botId, messageId: messageId, outcome: GroupSendOutcome.file(actionsFile: paths.chatActionsFile(runId).path, id: send.id))
+        }
         for problem in result.problems {
             let name = bot(botId)?.name ?? "A bot"
             append(ChatMessage(role: .notice, text: "\(name) reported a problem: \(problem)"), to: chatId)

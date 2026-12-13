@@ -50,6 +50,11 @@ public enum ChatImages {
         return out
     }
 
+    /// Where a file to send to another group may come from: the same folders, and the team's shared folder.
+    public static func sendRoots(for botId: String, groupId: String?, paths: LaunchpadPaths) -> [String] {
+        roots(for: botId, groupId: groupId, paths: paths) + [paths.shared.path]
+    }
+
     /// The pixel size to save a picture at so its longest side is at most `maxPixels` (never enlarged).
     public static func fittedSize(width: Double, height: Double) -> (width: Double, height: Double) {
         let longest = max(width, height)

@@ -2357,3 +2357,9 @@ Oscar's 11:23 pm screenshot (chat-stall brief): Members showed Frontend "Checkin
 - `models` now reads `GET /models` (cached 10 min; `query` narrows; id, type, price note). `generate` takes any id in that list; an id not in it is refused with near matches before anything is spent; if the list can't be fetched or read, any well-formed id is passed on (Sume answers if it doesn't exist). Hard-coded list removed (`fallbackModels` is only the offline hint).
 - Video models (modality `video`) go to `/video-router/generate`, references as `reference_image_urls`, saved as mp4 (up to 250 MB). Image models other than the poster model don't get its 2K/PNG settings forced. New `inputs` object is merged into the request as given (not `prompt`/`model`/`mode`).
 - Tests: 5 new (live list + search + cache, list model works / unknown refused, offline passthrough, inputs, video route + mp4). The `/models` response shape is read defensively (`data.models`, `data[]`) and not seen live: first real call confirms it.
+
+## 2026-12-13: send_to_group tells the bot what really happened; Shared/ files allowed
+- Bug (Growth Lead): a spec in `Shared/` was refused ("isn't in your own folders") but the tool had already answered "Sent", so the bot told Oscar it was sent. Root cause: the tool only queued the request and said "Sent" before the app planned it.
+- Fix: the tool now waits (up to 20 s, app polls every 0.5 s) for the app's answer, a small file next to the run's actions file (`GroupSendOutcome`): "sent" / "held" (NOT sent yet, waiting for Send) / "refused: reason" (error result, "don't tell the user it was sent"). No answer = "Not confirmed", also an error. The tool never says "Sent" on its own.
+- Files may come from the bot's folders, its group's folder and `Shared/` (`ChatImages.sendRoots`); key/secret-file, size and count rules unchanged; `post_image` roots unchanged.
+- Tests: 2 new, 1 changed. 998 tests, 0 failures. Not tried live.

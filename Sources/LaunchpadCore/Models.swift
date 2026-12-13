@@ -331,6 +331,8 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     public var questions: QuestionCard?
     /// A setting the bot asked you to change (Enable / No).
     public var settings: SettingCard?
+    /// Set on a message another group sent to this one (or its answer): who from, for the "Name · #Group" label and the link back.
+    public var fromGroup: GroupSendOrigin?
 
     // Added with the safety guard. All optional, so chat logs written before still decode.
 

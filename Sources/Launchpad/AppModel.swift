@@ -1090,6 +1090,8 @@ final class AppModel {
     func submit(_ message: ChatMessage, prompt: String, to chatId: String, steerNow: Bool = false) {
         guard let meta = chat(chatId) else { return }
         loadMessagesIfNeeded(chatId)
+        // You spoke in a group: hand-off threads that include it start counting again.
+        if meta.kind == .group, message.role == .user, message.fromGroup == nil, let gid = meta.groupId { groupTransfers.userSpoke(inGroup: gid) }
         append(message, to: chatId)
         if meta.kind == .group {
             if isRunning(chatId) {
@@ -1426,6 +1428,7 @@ final class AppModel {
                 setup.relayToken = relay.token
                 o.relayToken = relay.token      // on `o`, like the pane's: `setup.options = o` below replaces anything set on it
             }
+            tools.groupsFile = writeReachableGroups(for: chat, runId: runId)
             if let exe = ChatToolsSetup.executable(nextTo: Bundle.main.executableURL), (try? tools.prepare()) != nil {
                 o.connectors.append(tools.connector(executable: exe))
                 setup.tools = tools

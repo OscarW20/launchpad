@@ -64,6 +64,8 @@ public struct ChatToolsRun: Sendable {
     /// The secret relay's bridge folder and this run's token, set by the app for bots that deploy.
     public var relayDir: String?
     public var relayToken: String?
+    /// The groups this bot can send to, as a file the app wrote for this run.
+    public var groupsFile: String?
     /// The folders this bot may post pictures from: its own, and its group's in a group chat.
     public let imageRoots: [String]
 

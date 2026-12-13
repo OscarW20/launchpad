@@ -128,6 +128,8 @@ public final class ChatToolsServer {
             return postImage(args)
         case "request_setting":
             return requestSetting(args)
+        case "send_to_group":
+            return sendToGroup(args)
         case "ask_user":
             return askUser(args)
         case "share_plan":
@@ -203,6 +205,29 @@ public final class ChatToolsServer {
         a.at = now()
         guard append(a) else { return ("Ask in plain text instead.", true) }
         return ("Shown to the user as a card with Enable and No. Nothing has changed yet: only their tap changes a setting, and you can't. End your reply now with one short line; their answer arrives as their next message.", false)
+    }
+
+    /// Hands work or a question to another group. Posts nothing itself: the app plans it (workspace, limits, files) and sends it, or asks the user.
+    private func sendToGroup(_ args: [String: Any]) -> (String, Bool) {
+        let target = str(args["group"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = str(args["message"])
+        let files = strings(args["files"]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !target.isEmpty else { return ("Say which group to send to.", true) }
+        guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return (GroupTransferError.emptyMessage.message, true) }
+        guard message.count <= GroupTransfers.maxMessage else { return (GroupTransferError.tooLong.message, true) }
+        guard files.count <= GroupTransfers.maxFiles else { return (GroupTransferError.tooManyFiles.message, true) }
+        var name = target
+        if let list = GroupDirectory.read(config.groupsFile) {
+            switch GroupDirectory.resolve(target, in: list) {
+            case .success(let g): name = g.name
+            case .failure(let e): return (e.message, true)
+            }
+        }
+        let reply = (args["reply_expected"] as? Bool) ?? true
+        var a = ChatAction(tool: .sendToGroup, groupSend: GroupSendRequest(target: target, message: message, files: files, replyExpected: reply))
+        a.at = now()
+        guard append(a) else { return ("Couldn't send that right now.", true) }
+        return ("Sent to #\(name) (or waiting for the user's OK there, if this group asks first).\(reply ? " Its answer arrives in this chat." : "") End your reply with one short line.", false)
     }
 
     private func opt(_ v: Any?) -> String? {
@@ -377,7 +402,7 @@ public final class ChatToolsServer {
     // MARK: Tool list
 
     public static let toolNames = ["create_routine", "list_routines", "ask_user", "share_plan", "react", "send_gif",
-                                   "start_poll", "vote", "use_app", "done_with_app", "report_problem", "request_setting", "post_image", SimulatorTool.name, WebPaneTool.name, SecretRelayTool.name]
+                                   "start_poll", "vote", "use_app", "done_with_app", "report_problem", "request_setting", "send_to_group", "post_image", SimulatorTool.name, WebPaneTool.name, SecretRelayTool.name]
 
     /// What a bot is offered: everything except the simulator unless it's switched on (see `ChatToolsRun.wantsSimulator`).
     public static func tools(simulator: Bool, webPane: Bool = false, relay: Bool = false) -> [[String: Any]] {
@@ -467,6 +492,14 @@ public final class ChatToolsServer {
                     "reason": ["type": s, "description": "Why, in a few words"]] as [String: Any],
                     "required": ["setting", "value"]] as [String: Any]]] as [String: Any],
                 "required": ["changes"]] as [String: Any]],
+            ["name": "send_to_group",
+             "description": "Hand work, or a question, to another group of bots (for example the dev team or the growth team) instead of asking the user to carry a file across. Its lead picks it up and runs its own team, and the answer comes back to this chat. Files must be in your own folders; they are copied into the other group's workspace/inbox. In a group with Full freedom it goes straight out; otherwise the user taps Send. At most 3 hand-offs back and forth without the user, and 10 a day between two groups. Never send keys or passwords.",
+             "inputSchema": ["type": obj, "properties": [
+                "group": ["type": s, "description": "The other group's name or id, e.g. dev oas"],
+                "message": ["type": s, "description": "What you need them to do or answer: self-contained, short, with what done looks like"],
+                "files": ["type": "array", "items": ["type": s], "maxItems": 5, "description": "Full paths of files to copy to the other group"],
+                "reply_expected": ["type": "boolean", "description": "Should the other group send its answer back? Default true"]] as [String: Any],
+                "required": ["group", "message"]] as [String: Any]],
             ["name": "done_with_app", "description": "Let go of an app you claimed with use_app. Leave app out to let go of all of them.",
              "inputSchema": ["type": obj, "properties": ["app": ["type": s]]] as [String: Any]],
             SimulatorTool.schema,

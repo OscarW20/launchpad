@@ -27,6 +27,8 @@ public struct ChatAction: Codable, Equatable, Sendable {
         case postImage = "post_image"
         /// A bot asking you to change a setting (an app for itself, a permission…). Only a card: your tap is what changes it.
         case requestSetting = "request_setting"
+        /// A bot handing work, or a question, to another group.
+        case sendToGroup = "send_to_group"
     }
 
     public var id: String
@@ -53,11 +55,14 @@ public struct ChatAction: Codable, Equatable, Sendable {
     public var path: String?
     /// request_setting
     public var settings: [SettingRequest]?
+    /// send_to_group
+    public var groupSend: GroupSendRequest?
 
     public init(id: String = UUID().uuidString.lowercased(), tool: Tool, at: Date = Date(), emoji: String? = nil,
                 search: String? = nil, question: String? = nil, options: [String]? = nil, option: Int? = nil,
                 reason: String? = nil, questions: [QuestionCard.Item]? = nil, message: String? = nil,
-                steps: [String]? = nil, routine: RoutineRequest? = nil, path: String? = nil, settings: [SettingRequest]? = nil) {
+                steps: [String]? = nil, routine: RoutineRequest? = nil, path: String? = nil, settings: [SettingRequest]? = nil, groupSend: GroupSendRequest? = nil) {
+        self.groupSend = groupSend
         self.settings = settings
         self.path = path
         self.id = id
@@ -105,6 +110,8 @@ public struct ChatToolsConfig: Equatable, Sendable {
     /// The secret relay (`move_secret` tool): its bridge folder and this run's token. Only bots that deploy get it (see `ChatToolsRun.wantsRelay`).
     public var relayDir: String?
     public var relayToken: String?
+    /// The groups this bot can send to (a file the app writes for the run), so the tool can check a name and list the others.
+    public var groupsFile: String?
     public var relay: Bool { !(relayDir ?? "").isEmpty && !(relayToken ?? "").isEmpty }
     /// The folders `post_image` and picture options may read from (the bot's own, and its group's), joined with ":" on the command line.
     public var imageRoots: [String]
@@ -112,7 +119,8 @@ public struct ChatToolsConfig: Equatable, Sendable {
     public init(actionsFile: String? = nil, planAnswerFile: String? = nil, planWait: Int = 0, claimsFile: String? = nil,
                 botName: String = "A bot", botId: String? = nil, routinesFile: String? = nil, routineTarget: String? = nil,
                 simulator: Bool = false, webPaneDir: String? = nil, webPaneToken: String? = nil,
-                relayDir: String? = nil, relayToken: String? = nil, imageRoots: [String] = []) {
+                relayDir: String? = nil, relayToken: String? = nil, imageRoots: [String] = [], groupsFile: String? = nil) {
+        self.groupsFile = groupsFile
         self.imageRoots = imageRoots
         self.relayDir = relayDir
         self.relayToken = relayToken
@@ -135,7 +143,7 @@ public struct ChatToolsConfig: Equatable, Sendable {
         ("--claims", "LP_CLAIMS_FILE"), ("--bot-name", "LP_BOT_NAME"), ("--bot-id", "LP_BOT_ID"),
         ("--routines", "LP_ROUTINES_FILE"), ("--routine-target", "LP_ROUTINE_TARGET"), ("--simulator", "LP_SIMULATOR"),
         ("--webpane-dir", "LP_WEBPANE_DIR"), ("--webpane-token", "LP_WEBPANE_TOKEN"),
-        ("--relay-dir", "LP_RELAY_DIR"), ("--relay-token", "LP_RELAY_TOKEN"), ("--image-roots", "LP_IMAGE_ROOTS"),
+        ("--relay-dir", "LP_RELAY_DIR"), ("--relay-token", "LP_RELAY_TOKEN"), ("--groups", "LP_GROUPS_FILE"), ("--image-roots", "LP_IMAGE_ROOTS"),
     ]
 
     /// Flags win over the environment.
@@ -160,7 +168,7 @@ public struct ChatToolsConfig: Equatable, Sendable {
                                simulator: ["1", "true", "yes"].contains((values["--simulator"] ?? "").lowercased()),
                                webPaneDir: values["--webpane-dir"], webPaneToken: values["--webpane-token"],
                                relayDir: values["--relay-dir"], relayToken: values["--relay-token"],
-                               imageRoots: (values["--image-roots"] ?? "").split(separator: ":").map(String.init))
+                               imageRoots: (values["--image-roots"] ?? "").split(separator: ":").map(String.init), groupsFile: values["--groups"])
     }
 
     public var arguments: [String] {
@@ -179,6 +187,7 @@ public struct ChatToolsConfig: Equatable, Sendable {
         add("--webpane-token", webPaneToken)
         add("--relay-dir", relayDir)
         add("--relay-token", relayToken)
+        add("--groups", groupsFile)
         add("--image-roots", imageRoots.joined(separator: ":"))
         return out
     }

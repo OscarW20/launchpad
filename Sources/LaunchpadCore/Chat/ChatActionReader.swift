@@ -71,6 +71,8 @@ public struct ChatActionResult: Equatable, Sendable {
     public var gifSearches: [String] = []
     /// Routines to save (`ChatActionApplier.saveRoutine`).
     public var routines: [RoutineRequest] = []
+    /// Hand-offs to other groups the bots asked for (the app plans and delivers them).
+    public var groupSends: [GroupSendRequest] = []
     /// A plan card just appeared (start its countdown if it has one).
     public var planShown = false
     /// A question card just appeared.
@@ -125,6 +127,8 @@ public enum ChatActionApplier {
                 result.planShown = true
             case .createRoutine:
                 if let r = a.routine { result.routines.append(r) }
+            case .sendToGroup:
+                if let r = a.groupSend { result.groupSends.append(r) }
             case .requestSetting:
                 if let r = a.settings, !r.isEmpty { result.extras.settings = SettingCard(requests: Array(r.prefix(6)), askedAt: a.at) }
             case .postImage:

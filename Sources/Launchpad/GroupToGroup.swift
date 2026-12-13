@@ -1,16 +1,25 @@
 #if os(macOS)
 import Foundation
+import Observation
 import LaunchpadCore
 
 /// The app's side of `send_to_group`: plans a bot's request (same workspace, limits, files), then sends it straight away in a group with Full
 /// freedom, or holds it for your Send / No. Delivering posts the message in the other group and starts its lead like a normal mention.
-@MainActor
+@MainActor @Observable
 final class GroupToGroup {
     static let shared = GroupToGroup()
     /// Requests waiting for your tap, by id. (The card is the next piece of UI; it calls `sendPendingGroupMessage` / `declinePendingGroupMessage`.)
     private(set) var pending: [String: (delivery: GroupTransfers.Delivery, sourceChat: String)] = [:]
 
-    func registerPending(_ id: String, _ d: GroupTransfers.Delivery, sourceChat: String) { pending[id] = (d, sourceChat) }
+    /// The notice message that shows the Send / No buttons -> its request id.
+    private(set) var cardFor: [String: String] = [:]
+
+    func registerPending(_ id: String, _ d: GroupTransfers.Delivery, sourceChat: String, noticeId: String? = nil) {
+        pending[id] = (d, sourceChat)
+        if let noticeId { cardFor[noticeId] = id }
+    }
+    /// The request still waiting behind this notice, if any.
+    func request(forNotice id: String) -> String? { cardFor[id].flatMap { pending[$0] != nil ? $0 : nil } }
     func takePending(_ id: String) -> (GroupTransfers.Delivery, String)? { pending.removeValue(forKey: id).map { ($0.delivery, $0.sourceChat) } }
 }
 
@@ -48,8 +57,9 @@ extension AppModel {
         case .refused(let e):
             append(ChatMessage(role: .notice, text: "\(bot.name) couldn't send that to another group: \(e.message)"), to: chatId)
         case .needsApproval(let d):
-            GroupToGroup.shared.registerPending(request.id, d, sourceChat: chatId)
-            append(ChatMessage(role: .notice, text: "\(d.summary): “\(String(d.request.message.prefix(160)))” (waiting for you to tap Send)"), to: chatId)
+            let notice = ChatMessage(role: .notice, text: "\(d.summary): “\(String(d.request.message.prefix(160)))”")
+            GroupToGroup.shared.registerPending(request.id, d, sourceChat: chatId, noticeId: notice.id)
+            append(notice, to: chatId)
             notifyNeedsYou(ReplyNotice(title: d.summary, body: String(d.request.message.prefix(120)), needsYou: true), chatId: chatId)
         case .send(let d):
             deliverGroupSend(d, from: chatId)

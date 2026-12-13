@@ -33,6 +33,7 @@ struct MessageRow: View {
                         Label("Forwarded from \(from)", systemImage: "arrowshape.turn.up.right")
                             .font(.caption).foregroundStyle(Theme.secondary)
                     }
+                    if let origin = message.fromGroup { GroupOriginChip(origin: origin) }
                     if message.deleted == true {
                         DeletedBubble()
                     } else {
@@ -75,6 +76,15 @@ struct MessageRow: View {
                         .padding(.horizontal, Theme.Space.m)
                         .padding(.vertical, 6)
                         .background(Theme.field, in: Capsule())
+                    if let request = GroupToGroup.shared.request(forNotice: message.id) {
+                        HStack(spacing: Theme.Space.s) {
+                            Button { model.sendPendingGroupMessage(request) } label: { Label("Send", systemImage: "paperplane") }
+                                .buttonStyle(PillButtonStyle())
+                            Button("No") { model.declinePendingGroupMessage(request) }
+                                .buttonStyle(SoftButtonStyle())
+                        }
+                        .controlSize(.small)
+                    }
                     if let action = message.noticeAction {
                         switch action {
                         case .continueGroup:
@@ -719,6 +729,31 @@ struct CodeBlockView: View {
         }
         .background(Theme.code, in: RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).strokeBorder(Theme.line))
+    }
+}
+#endif
+
+
+#if os(macOS)
+/// "Growth Lead · #OAS Growth": a message another group sent here. Click to jump to where it was sent from.
+struct GroupOriginChip: View {
+    @Environment(AppModel.self) private var model
+    let origin: GroupSendOrigin
+
+    var body: some View {
+        Button {
+            if let chat = model.chats.first(where: { $0.kind == .group && $0.groupId == origin.groupId }) {
+                if let id = origin.messageId { model.jump(to: id, in: chat.id) } else { model.show(chat: chat.id) }
+            }
+        } label: {
+            Label(origin.isReply ? "Reply from \(origin.label)" : origin.label, systemImage: "arrowshape.turn.up.left.2")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.accentText)
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(Theme.accentSoft, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Open #\(origin.groupName)")
     }
 }
 #endif

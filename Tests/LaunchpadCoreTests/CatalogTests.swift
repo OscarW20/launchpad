@@ -25,7 +25,7 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(HireCatalog.roles.count, 35)
         XCTAssertEqual(SkillCatalog.all.count, 41)
         XCTAssertEqual(SkillCatalog.starters.map(\.id), StarterSkills.all.map(\.id))
-        XCTAssertEqual(ConnectorCatalog.all.count, 40)
+        XCTAssertEqual(ConnectorCatalog.all.count, 41)
         XCTAssertEqual(TeamPacks.all.count, 5)
         assertUnique(HireCatalog.roles.map(\.id), "role")
         assertUnique(HireCatalog.roles.map(\.name), "role name")
@@ -68,6 +68,7 @@ final class CatalogTests: XCTestCase {
         for p in ConnectorCatalog.all {
             XCTAssertTrue(ConnectorCatalog.categories.contains(p.category), p.id)
             XCTAssertTrue(p.docsURL.hasPrefix("https://"), p.id)
+            if p.native { XCTAssertNil(p.command, p.id); XCTAssertNil(p.url, p.id); continue }   // an app Launchpad runs itself: no server
             switch p.kind {
             case .http:
                 XCTAssertNotNil(URL(string: p.url ?? ""), p.id)
@@ -164,7 +165,7 @@ final class CatalogTests: XCTestCase {
             XCTAssertEqual(c.secretEnv, p.secrets.map(\.key))
             XCTAssertEqual(c.usesToken, p.token != nil)
             XCTAssertFalse(c.args.contains { $0.contains("${") }, "\(p.id) has unfilled placeholders")
-            if c.kind == .http { XCTAssertNotNil(c.url) } else { XCTAssertNotNil(c.command) }
+            if c.native { XCTAssertNil(c.command) } else if c.kind == .http { XCTAssertNotNil(c.url) } else { XCTAssertNotNil(c.command) }
             XCTAssertNotNil(store.installed(p))
         }
         // Round-trips through connectors.json and builds valid engine config.
@@ -172,7 +173,7 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(all.map(\.id), ConnectorCatalog.all.map(\.id))
         let json = MCPConfig.claudeJSON(all)
         let obj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
-        XCTAssertEqual((obj["mcpServers"] as? [String: Any])?.count, all.count)
+        XCTAssertEqual((obj["mcpServers"] as? [String: Any])?.count, all.filter { !$0.native }.count, "natives are not servers")
         XCTAssertFalse(MCPConfig.codexArgs(all).isEmpty)
         XCTAssertEqual(store.loadAll().first { $0.id == "sqlite" }?.args, ["mcp-server-sqlite", "--db-path", "/tmp/x.db"])
 

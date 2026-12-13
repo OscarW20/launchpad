@@ -39,6 +39,14 @@ public enum CredentialFiles {
     /// Where a bot that only wanted to move a key between services is sent instead.
     public static let relayHint = "To copy a key from Supabase into Vercel, use the move_secret tool: the app carries the key and you never see it (it needs Full freedom in the group)."
 
+    /// Where a bot that wanted a Sume key (to make pictures) is sent instead.
+    public static let sumeHint = "To make pictures with Sume, use the sume tool (action generate): the app holds the key and makes the call, and you never see it. If it says there's no key, ask the user to add it in Settings › Apps › Sume."
+
+    /// The refusal, plus where to go instead when the command is about Sume.
+    public static func withSumeHint(_ reason: String, command: String) -> String {
+        command.lowercased().contains("sume") ? reason + " " + sumeHint : reason
+    }
+
     /// `security` (the Keychain tool) subcommands that print, export, unlock or change what's in a keychain.
     static let keychainSubcommands: Set<String> = [
         "find-generic-password", "find-internet-password", "find-key", "dump-keychain", "export", "import", "unlock-keychain",
@@ -72,7 +80,7 @@ extension GuardEngine {
     public static func credentialReason(tool: String, input: [String: Any], cwd: String, config: GuardConfig) -> String? {
         guard !config.credentialRoots.isEmpty else { return nil }
         if tool == "Bash", let command = input["command"] as? String {
-            return credentialShellReason(command, cwd: cwd, config: config)
+            return credentialShellReason(command, cwd: cwd, config: config).map { CredentialFiles.withSumeHint($0, command: command) }
         }
         let keys: [String: [String]] = ["Read": ["file_path"], "Write": ["file_path"], "Edit": ["file_path"], "MultiEdit": ["file_path"],
                                         "NotebookEdit": ["notebook_path"], "NotebookRead": ["notebook_path"],

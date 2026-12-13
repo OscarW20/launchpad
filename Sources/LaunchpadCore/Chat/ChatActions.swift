@@ -113,13 +113,19 @@ public struct ChatToolsConfig: Equatable, Sendable {
     /// The groups this bot can send to (a file the app writes for the run), so the tool can check a name and list the others.
     public var groupsFile: String?
     public var relay: Bool { !(relayDir ?? "").isEmpty && !(relayToken ?? "").isEmpty }
+    /// Sume (`sume` tool): its bridge folder and this run's token, set by the app only for bots with the Sume app on.
+    public var sumeDir: String?
+    public var sumeToken: String?
+    public var sume: Bool { !(sumeDir ?? "").isEmpty && !(sumeToken ?? "").isEmpty }
     /// The folders `post_image` and picture options may read from (the bot's own, and its group's), joined with ":" on the command line.
     public var imageRoots: [String]
 
     public init(actionsFile: String? = nil, planAnswerFile: String? = nil, planWait: Int = 0, claimsFile: String? = nil,
                 botName: String = "A bot", botId: String? = nil, routinesFile: String? = nil, routineTarget: String? = nil,
                 simulator: Bool = false, webPaneDir: String? = nil, webPaneToken: String? = nil,
-                relayDir: String? = nil, relayToken: String? = nil, imageRoots: [String] = [], groupsFile: String? = nil) {
+                relayDir: String? = nil, relayToken: String? = nil, imageRoots: [String] = [], groupsFile: String? = nil, sumeDir: String? = nil, sumeToken: String? = nil) {
+        self.sumeDir = sumeDir
+        self.sumeToken = sumeToken
         self.groupsFile = groupsFile
         self.imageRoots = imageRoots
         self.relayDir = relayDir
@@ -144,6 +150,7 @@ public struct ChatToolsConfig: Equatable, Sendable {
         ("--routines", "LP_ROUTINES_FILE"), ("--routine-target", "LP_ROUTINE_TARGET"), ("--simulator", "LP_SIMULATOR"),
         ("--webpane-dir", "LP_WEBPANE_DIR"), ("--webpane-token", "LP_WEBPANE_TOKEN"),
         ("--relay-dir", "LP_RELAY_DIR"), ("--relay-token", "LP_RELAY_TOKEN"), ("--groups", "LP_GROUPS_FILE"), ("--image-roots", "LP_IMAGE_ROOTS"),
+        ("--sume-dir", "LP_SUME_DIR"), ("--sume-token", "LP_SUME_TOKEN"),
     ]
 
     /// Flags win over the environment.
@@ -168,7 +175,8 @@ public struct ChatToolsConfig: Equatable, Sendable {
                                simulator: ["1", "true", "yes"].contains((values["--simulator"] ?? "").lowercased()),
                                webPaneDir: values["--webpane-dir"], webPaneToken: values["--webpane-token"],
                                relayDir: values["--relay-dir"], relayToken: values["--relay-token"],
-                               imageRoots: (values["--image-roots"] ?? "").split(separator: ":").map(String.init), groupsFile: values["--groups"])
+                               imageRoots: (values["--image-roots"] ?? "").split(separator: ":").map(String.init), groupsFile: values["--groups"],
+                               sumeDir: values["--sume-dir"], sumeToken: values["--sume-token"])
     }
 
     public var arguments: [String] {
@@ -188,6 +196,8 @@ public struct ChatToolsConfig: Equatable, Sendable {
         add("--relay-dir", relayDir)
         add("--relay-token", relayToken)
         add("--groups", groupsFile)
+        add("--sume-dir", sumeDir)
+        add("--sume-token", sumeToken)
         add("--image-roots", imageRoots.joined(separator: ":"))
         return out
     }

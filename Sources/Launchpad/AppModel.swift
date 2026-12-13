@@ -103,6 +103,7 @@ struct RunSetup {
     /// The built-in browser's secret for this reply (nil when that browser is off).
     var webPaneToken: String?
     var relayToken: String?
+    var sumeToken: String?
     /// Why the bot mustn't run (shown instead of a reply).
     var refusal: String?
     /// The launchpad-chat server for this reply (nil when it isn't bundled, or for local models).
@@ -320,6 +321,7 @@ final class AppModel {
                 if let token = inv.browserToken { SharedBrowserHost.shared.broker.bind(token: token, rootPid: pid) }
                 if let token = inv.paneToken { WebPaneCenter.shared.bind(token: token, rootPid: pid) }
                 if let token = inv.relayToken { SecretRelayCenter.shared.bind(token: token, rootPid: pid) }
+                if let token = inv.sumeToken { SumeCenter.shared.bind(token: token, rootPid: pid) }
             }
         }
         memory = MemoryStore(paths: paths)
@@ -1358,7 +1360,10 @@ final class AppModel {
         let contextSettings = ContextSettingsStore(paths: paths).load()
         o.autoCompact = contextSettings.autoCompact ? contextSettings : nil
         o.contextWindow = contextByChat[chat.id]?.window
-        o.connectors = MCPConfig.effective(for: bot, groups: groups, all: connectors)
+        // Apps Launchpad runs itself (Sume) never go to the engine: their keys stay in the Keychain, and the bot gets a tool instead.
+        let effectiveConnectors = MCPConfig.effective(for: bot, groups: groups, all: connectors)
+        let sumeOn = effectiveConnectors.contains { $0.id == SumeCenter.connectorId }
+        o.connectors = MCPConfig.serversOnly(effectiveConnectors)
         o.environment = MCPConfig.environment(o.connectors, secrets: secrets, engine: bot.engine)
         // The Browser app goes through Launchpad's long-lived browser, so it stays open after the reply.
         var browserOwner: BrowserOwner?
@@ -1430,6 +1435,18 @@ final class AppModel {
                 tools.relayToken = relay.token
                 setup.relayToken = relay.token
                 o.relayToken = relay.token      // on `o`, like the pane's: `setup.options = o` below replaces anything set on it
+            }
+
+            // Sume (`sume` tool): only for bots with the Sume app on. This reply's own token; the key is read in the app, never here.
+            if sumeOn,
+               let sume = SumeCenter.shared.issue(owner: BrowserOwner(botId: bot.id, scope: chat.kind == .group ? (chat.groupId ?? "") : ""),
+                                                  roots: ChatImages.roots(for: bot.id, groupId: chat.kind == .group ? chat.groupId : nil, paths: paths),
+                                                  output: (chat.kind == .group && chat.groupId != nil ? paths.groups.appendingPathComponent(chat.groupId!, isDirectory: true).appendingPathComponent("workspace", isDirectory: true) : paths.workspace(bot.id)).appendingPathComponent("sume", isDirectory: true),
+                                                  paths: paths, secrets: secrets) {
+                tools.sumeDir = sume.dir
+                tools.sumeToken = sume.token
+                setup.sumeToken = sume.token
+                o.sumeToken = sume.token
             }
             tools.groupsFile = writeReachableGroups(for: chat, runId: runId)
             if let exe = ChatToolsSetup.executable(nextTo: Bundle.main.executableURL), (try? tools.prepare()) != nil {
@@ -1908,6 +1925,7 @@ final class AppModel {
         if let token = setup.browserToken { SharedBrowserHost.shared.revoke(token: token) }
         if let token = setup.webPaneToken { WebPaneCenter.shared.revoke(token: token) }
         if let token = setup.relayToken { SecretRelayCenter.shared.revoke(token: token) }
+        if let token = setup.sumeToken { SumeCenter.shared.revoke(token: token) }
 
         let run = live[chatId]?.first { $0.id == runId } ?? start
         if !isSide {

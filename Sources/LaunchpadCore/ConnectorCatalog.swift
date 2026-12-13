@@ -38,6 +38,8 @@ public struct ConnectorPreset: Identifiable, Hashable, Sendable {
     public var symbol: String
     public var tint: String
     public var docsURL: String
+    /// Launchpad runs it itself (no server): its key stays in the Keychain and is used by the app only.
+    public var native: Bool = false
 
     /// Hosted servers that sign in with your own account (OAuth) the first time.
     public var signsIn: Bool { kind == .http && token == nil }
@@ -53,7 +55,7 @@ public struct ConnectorPreset: Identifiable, Hashable, Sendable {
             settings.reduce(arg) { $0.replacingOccurrences(of: "${\($1.key)}", with: values[$1.key] ?? "") }
         }
         return Connector(id: id ?? self.id, name: name, kind: kind, url: url, command: command, args: filled,
-                         secretEnv: secrets.map(\.key), usesToken: token != nil)
+                         secretEnv: secrets.map(\.key), usesToken: token != nil, native: native)
     }
 }
 
@@ -90,6 +92,15 @@ public enum ConnectorCatalog {
         ConnectorPreset(id: id, name: name, category: category, blurb: blurb, kind: .stdio, url: nil, command: "npx",
                         args: ["-y", package] + args, secrets: secrets, settings: settings,
                         logo: logo, symbol: symbol, tint: tint, docsURL: docs)
+    }
+
+    /// An app Launchpad runs itself (no server for the engine to start). Its key is kept in the Keychain and used only by the app.
+    private static func builtIn(_ id: String, _ name: String, _ category: String, _ blurb: String, secrets: [ConnectorPreset.Field],
+                                symbol: String, tint: String, docs: String) -> ConnectorPreset {
+        var p = ConnectorPreset(id: id, name: name, category: category, blurb: blurb, kind: .stdio, url: nil, command: nil,
+                                secrets: secrets, logo: nil, symbol: symbol, tint: tint, docsURL: docs)
+        p.native = true
+        return p
     }
 
     private static func uvx(_ id: String, _ name: String, _ category: String, _ blurb: String, package: String,
@@ -177,6 +188,9 @@ public enum ConnectorCatalog {
             secrets: [.init("APIFY_TOKEN", "API token", help: "console.apify.com › Integrations.")],
             logo: "apify.png", symbol: "ant", tint: "#97D700", docs: "https://github.com/apify/actors-mcp-server"),
         // Design
+        builtIn("sume", "Sume (images)", "Design", "Make pictures with Sume's image models. Launchpad makes the calls itself, so the bot never sees your key.",
+                secrets: [.init("SUME_API_KEY", "Sume API key", help: "From your Sume account. It stays in the Keychain; bots never see it.")],
+                symbol: "photo.badge.plus", tint: "#7C5CFF", docs: "https://sume.com"),
         remote("figma-desktop", "Figma (desktop)", "Design", "Read frames and design context from the Figma app.",
                url: "http://127.0.0.1:3845/mcp",
                logo: "figma.svg", symbol: "paintpalette", tint: "#A259FF",

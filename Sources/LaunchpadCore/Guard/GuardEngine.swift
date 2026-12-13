@@ -137,7 +137,7 @@ public enum GuardEngine {
     static let writingCommands: Set<String> = ["tee", "truncate", "touch", "dd", "mkdir", "xattr", "setfile"]
 
     static func blockedShell(_ command: String, cwd: String, config: GuardConfig) -> String? {
-        if let reason = environmentReadReason(command, config: config) { return reason }
+        if let reason = environmentReadReason(command, config: config) { return CredentialFiles.withSumeHint(reason, command: command) }
         let text = normalized(command)
         if writes(command) {
             if namesDataFolder(command, config: config) { return protectedReason }

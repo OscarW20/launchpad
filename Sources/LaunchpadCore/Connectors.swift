@@ -16,9 +16,12 @@ public struct Connector: Codable, Identifiable, Hashable, Sendable {
     public var secretEnv: [String]
     /// Sends a Bearer token from the Keychain (for http servers that use API keys).
     public var usesToken: Bool
+    /// An app Launchpad runs itself (no server for the engine to start), like Sume: the engine never gets its key, not even in its environment.
+    public var native: Bool
 
     public init(id: String, name: String, kind: Kind, url: String? = nil, command: String? = nil,
-                args: [String] = [], secretEnv: [String] = [], usesToken: Bool = false) {
+                args: [String] = [], secretEnv: [String] = [], usesToken: Bool = false, native: Bool = false) {
+        self.native = native
         self.id = id
         self.name = name
         self.kind = kind
@@ -29,7 +32,7 @@ public struct Connector: Codable, Identifiable, Hashable, Sendable {
         self.usesToken = usesToken
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, kind, url, command, args, secretEnv, usesToken }
+    enum CodingKeys: String, CodingKey { case id, name, kind, url, command, args, secretEnv, usesToken, native }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -41,6 +44,7 @@ public struct Connector: Codable, Identifiable, Hashable, Sendable {
         args = try c.decodeIfPresent([String].self, forKey: .args) ?? []
         secretEnv = try c.decodeIfPresent([String].self, forKey: .secretEnv) ?? []
         usesToken = try c.decodeIfPresent(Bool.self, forKey: .usesToken) ?? false
+        native = try c.decodeIfPresent(Bool.self, forKey: .native) ?? false
     }
 
     /// Keychain account names for this connector's secrets.
@@ -157,6 +161,9 @@ public enum MCPConfig {
         return all.filter { set.contains($0.id) }
     }
 
+    /// The connectors the engine starts (not the ones Launchpad runs itself).
+    public static func serversOnly(_ connectors: [Connector]) -> [Connector] { connectors.filter { !$0.native } }
+
     /// Fixes servers that can't start inside Launchpad's sandbox as they are.
     /// Chrome (the Playwright browser server) applies its own macOS sandbox at launch, and macOS doesn't allow one
     /// sandbox inside another ("sandbox initialization failed: Operation not permitted"), so under Launchpad's
@@ -178,7 +185,7 @@ public enum MCPConfig {
     /// JSON for `claude --mcp-config`. Uses `${VAR}` placeholders that Claude Code expands.
     public static func claudeJSON(_ connectors: [Connector]) -> String {
         var servers: [String: Any] = [:]
-        for c in connectors {
+        for c in connectors where !c.native {   // apps Launchpad runs itself are not servers
             switch c.kind {
             case .http:
                 var entry: [String: Any] = ["type": "http", "url": c.url ?? ""]
@@ -200,7 +207,7 @@ public enum MCPConfig {
     /// `-c` overrides for `codex exec`.
     public static func codexArgs(_ connectors: [Connector]) -> [String] {
         var args: [String] = []
-        for c in connectors {
+        for c in connectors where !c.native {
             let key = "mcp_servers.\(c.serverKey)"
             switch c.kind {
             case .http:
@@ -221,7 +228,7 @@ public enum MCPConfig {
     /// Claude reads the LP_* placeholders; Codex forwards the server's own variable names.
     public static func environment(_ connectors: [Connector], secrets: SecretStore, engine: BotEngine) -> [String: String] {
         var env: [String: String] = [:]
-        for c in connectors {
+        for c in connectors where !c.native {   // an app Launchpad runs itself never puts its key in the engine's environment
             if c.usesToken, let token = secrets.secret(c.tokenAccount) { env[c.tokenVariable] = token }
             for name in c.secretEnv {
                 guard let value = secrets.secret(c.envAccount(name)) else { continue }

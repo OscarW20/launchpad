@@ -559,6 +559,7 @@ struct MessageMenu: View {
             NSPasteboard.general.setString(message.text, forType: .string)
         }
         .disabled(message.text.isEmpty)
+        Button("Copy from Here Down") { model.copyChat(chatId, from: message.id) }
         Divider()
         if message.role == .user {
             Button("Edit…") { editing = true }.disabled(message.text.isEmpty)

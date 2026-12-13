@@ -2296,3 +2296,8 @@ Oscar's 11:23 pm screenshot (chat-stall brief): Members showed Frontend "Checkin
 - **Why Frontend most:** unproven. Most likely it leaves a background job running (dev server on :3100, test watcher, browser) that the engine waits on at exit. The log line will say.
 - **Not proven:** which commit introduced the lingering. The gate, watchdog, blank-reply labels and `post_image` aren't in this path (they act after the stream ends or on the message). Candidates remain the Playwright/CDP-proxy changes and anything that changed how engines exit.
 - **Tests:** 2 new in `EngineRunnerTests`; suite 938, 0 failures, 4 skips.
+
+## Copy a whole message / whole chat (Frontend)
+- A reply's headings, paragraphs, lists and quotes are now drawn as one `Text` (`MarkdownView.runs`), so one drag selects the whole message; code blocks and tables stay separate views (code has its own Copy button).
+- **Copy Chat** in the chat's ⋯ menu (also ⌘⇧C via a hidden button) and **Copy from Here Down** in the message right-click menu. `ChatCopy.markdown` (Core): `Name (time):` then the text, attachments as file names, deleted/empty skipped.
+- Tests: `ChatCopyTests` (4). Full suite 946, 0 failures. Not tried by hand: drag-select across a reply, ⌘⇧C.

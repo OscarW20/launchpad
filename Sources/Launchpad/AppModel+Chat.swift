@@ -303,6 +303,15 @@ extension AppModel {
     }
 
     /// Saves the chat as a Markdown file you pick.
+    /// Puts the chat (or a message and everything after it) on the clipboard as plain markdown.
+    func copyChat(_ chatId: String, from id: String? = nil) {
+        loadMessagesIfNeeded(chatId)
+        let text = ChatCopy.markdown(messages: messages(for: chatId), startingAt: id) { [self] m in authorName(m) }
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
     func exportChat(_ chatId: String) {
         guard let meta = chat(chatId) else { return }
         loadMessagesIfNeeded(chatId)

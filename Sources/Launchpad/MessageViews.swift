@@ -533,14 +533,61 @@ struct FailureCard: View {
 struct MarkdownView: View {
     let text: String
 
+    /// A run of text-like blocks drawn as one `Text` (so one drag selects all of it), or a block that needs its own view.
+    enum Run { case text(AttributedString), block(MarkdownBlock) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(MarkdownParser.blocks(text).enumerated()), id: \.offset) { _, block in
-                MarkdownBlockView(block: block)
+            ForEach(Array(Self.runs(MarkdownParser.blocks(text)).enumerated()), id: \.offset) { _, run in
+                switch run {
+                case .text(let s): Text(s).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                case .block(let b): MarkdownBlockView(block: b)
+                }
             }
         }
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Headings, paragraphs, lists and quotes are joined into one attributed string, keeping their look; code blocks and
+    /// tables stay separate views (code has its own Copy button).
+    static func runs(_ blocks: [MarkdownBlock]) -> [Run] {
+        var out: [Run] = []
+        var current: AttributedString?
+        func add(_ piece: AttributedString) {
+            if var c = current { c.append(AttributedString("\n\n")); c.append(piece); current = c } else { current = piece }
+        }
+        for block in blocks {
+            switch block {
+            case let .heading(level, t):
+                var s = InlineText.attributed(t)
+                s.font = level == 1 ? Theme.rounded(.title2, weight: .bold) : level == 2 ? Theme.rounded(.title3, weight: .bold) : Theme.rounded(.headline, weight: .semibold)
+                add(s)
+            case .paragraph(let t):
+                add(InlineText.attributed(t))
+            case let .list(_, items):
+                var s = AttributedString()
+                for (i, item) in items.enumerated() {
+                    if i > 0 { s.append(AttributedString("\n")) }
+                    let marker = item.checked.map { $0 ? "☑" : "☐" } ?? item.marker
+                    s.append(AttributedString(String(repeating: "    ", count: item.indent) + marker + " "))
+                    s.append(InlineText.attributed(item.text))
+                }
+                add(s)
+            case .quote(let t):
+                var s = AttributedString("▎ ")
+                s.append(InlineText.attributed(t))
+                s.foregroundColor = Theme.secondary
+                add(s)
+            case .rule:
+                add(AttributedString("———"))
+            case .code, .table:
+                if let c = current { out.append(.text(c)); current = nil }
+                out.append(.block(block))
+            }
+        }
+        if let c = current { out.append(.text(c)) }
+        return out
     }
 }
 

@@ -155,6 +155,10 @@ struct ConversationHeader: View {
                         .buttonStyle(CircleButtonStyle())
                         .help("Start a fresh chat with \(bot.name)")
                 }
+                // ⌘⇧C works without opening the menu.
+                Button("") { model.copyChat(chatId) }
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                    .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
                 CircleMenu(symbol: "ellipsis", help: "More") {
                     if chat.kind == .group, let group = model.group(chat.groupId) {
                         Button { SystemActions.reveal(model.groupStore.workspace(group.id)) } label: { Label("Project Folder", systemImage: "folder") }
@@ -181,6 +185,9 @@ struct ConversationHeader: View {
                     Button { model.teachSkill(from: chatId) } label: { Label("Save as Skill", systemImage: "graduationcap") }
                         .help("Have a bot write up what happened in this chat as a skill you can use again with /name")
                         .disabled(model.messages(for: chatId).isEmpty || model.isRunning(chatId))
+                    Button { model.copyChat(chatId) } label: { Label("Copy Chat", systemImage: "doc.on.doc") }
+                        .help("Copy the whole conversation as plain text (⌘⇧C)")
+                        .disabled(model.messages(for: chatId).isEmpty)
                     Button { model.exportChat(chatId) } label: { Label("Export", systemImage: "square.and.arrow.up") }
                         .help("Save this chat as a Markdown file")
                         .disabled(model.messages(for: chatId).isEmpty)

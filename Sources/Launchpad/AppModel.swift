@@ -1504,6 +1504,17 @@ final class AppModel {
     static let browserLog = Logger(subsystem: "Launchpad", category: "browser")
     static let runLog = Logger(subsystem: "Launchpad", category: "runs")
     let runGate = RunGate()
+    /// The engine says which apps it started. Every run's list goes to the log; an app that failed also goes to the chat, so "the bot
+    /// has no browser" is never a mystery.
+    func mcpReported(runId: String, servers: [MCPServerStatus]) {
+        let summary = servers.map { "\($0.name)=\($0.status)" }.joined(separator: ", ")
+        Self.timelineLog.notice("run \(runId.prefix(8), privacy: .public) apps: \(summary, privacy: .public)")
+        guard let m = runMeta[runId] else { return }
+        let botName = bot(m.bot)?.name ?? "The bot"
+        for s in servers where s.failed {
+            append(ChatMessage(role: .notice, text: "\(botName): " + s.note), to: m.chat)
+        }
+    }
     var timelines: [String: RunTimeline] = [:]
     static let timelineLog = Logger(subsystem: "Launchpad", category: "timeline")
     /// Records one pre- or post-engine phase of a run in its timeline and the log (always when slow, otherwise only if over a second).
@@ -1618,6 +1629,12 @@ final class AppModel {
             // what was holding the engine open (a dev server, a tool server, a background job).
             runner.onLingered = { inv, pid, after, children in
                 Self.runLog.error("engine still running \(Int(after), privacy: .public)s after its result (pid \(pid, privacy: .public), run \(inv.runTag ?? "?", privacy: .public)); ended it. Under it: \(children, privacy: .public)")
+            }
+        }
+        if runner.onMCPStatus == nil {
+            runner.onMCPStatus = { [weak self] inv, servers in
+                guard let tag = inv.runTag else { return }
+                Task { @MainActor in self?.mcpReported(runId: tag, servers: servers) }
             }
         }
         if runner.onBlankResult == nil {

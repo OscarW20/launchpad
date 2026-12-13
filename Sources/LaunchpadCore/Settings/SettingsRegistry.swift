@@ -248,8 +248,21 @@ public enum SettingsRegistry {
         for i in out.items.indices where out.items[i].state == .pending {
             do {
                 let s = try resolve(out.items[i].request, in: catalog)
-                out.items[i].before = applier.current(s)
-                if out.items[i].before != s.value { try applier.apply(s) }
+                let before = applier.current(s)
+                out.items[i].before = before
+                if before == s.value {
+                    // Nothing to change: say so, rather than claiming a change that never happened.
+                    out.items[i].state = .enabled
+                    out.items[i].note = "\(s.done) (it already was)"
+                    continue
+                }
+                try applier.apply(s)
+                // Read it back: "Enabled" only if the setting really is that now.
+                guard applier.current(s) == s.value else {
+                    out.items[i].state = .failed
+                    out.items[i].note = "Tried to change it, but it didn't take. Open Settings and check it."
+                    continue
+                }
                 out.items[i].state = .enabled
                 out.items[i].note = s.done
             } catch let e as SettingError {
@@ -285,7 +298,9 @@ public enum SettingsRegistry {
         let lines = card.items.map { item -> String in
             let name = (try? resolve(item.request, in: catalog).done) ?? "that change"
             switch item.state {
-            case .enabled: return "Done: \(name)."
+            case .enabled:
+                let already = (item.note ?? "").hasSuffix("(it already was)")
+                return already ? "It was already set: \(name). If you still can't use it, the cause is somewhere else, so say exactly what's missing." : "Done: \(name)."
             case .declined: return "No: don't change that (\(name))."
             case .failed: return "Couldn't change it: \(item.note ?? "unknown")."
             default: return "Not answered yet."

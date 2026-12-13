@@ -19,6 +19,8 @@ public final class ClaudeStreamParser: StreamParser {
     public private(set) var lastError: String?
     /// The raw result line when the engine said it succeeded but wrote no text (for the log).
     public private(set) var blankResultLine: String?
+    /// The apps (MCP servers) Claude Code reported at start, with their status ("connected", "failed", "needs-auth"…).
+    public private(set) var mcpServers: [MCPServerStatus] = []
 
     public init() {}
 
@@ -28,6 +30,12 @@ public final class ClaudeStreamParser: StreamParser {
 
         switch type {
         case "system":
+            if obj["subtype"] as? String == "init", let list = obj["mcp_servers"] as? [[String: Any]] {
+                mcpServers = list.compactMap { item in
+                    guard let name = item["name"] as? String else { return nil }
+                    return MCPServerStatus(name: name, status: (item["status"] as? String) ?? "unknown")
+                }
+            }
             if obj["subtype"] as? String == "init", let sid = obj["session_id"] as? String, !announcedSession {
                 announcedSession = true
                 return [.sessionStarted(sid)]
@@ -195,8 +203,28 @@ public protocol StreamParser: AnyObject {
     var lastError: String? { get }
     /// The engine's result line when it reported success with no text.
     var blankResultLine: String? { get }
+    var mcpServers: [MCPServerStatus] { get }
 }
 
 extension StreamParser {
     public var blankResultLine: String? { nil }
+    public var mcpServers: [MCPServerStatus] { [] }
+}
+
+/// One app the engine tried to start for a run, and how it went.
+public struct MCPServerStatus: Equatable, Sendable {
+    public var name: String
+    public var status: String
+    public init(name: String, status: String) { self.name = name; self.status = status }
+    public var isUp: Bool { status.lowercased() == "connected" }
+    /// Apps that start later or need nothing from us are not failures; these are.
+    public var failed: Bool { ["failed", "error", "needs-auth", "needs_auth", "disabled"].contains(status.lowercased()) }
+    /// A plain line for the chat.
+    public var note: String {
+        switch status.lowercased() {
+        case "needs-auth", "needs_auth": return "\(name) needs signing in again, so its tools aren't available this message."
+        case "disabled": return "\(name) is switched off for this run, so its tools aren't available."
+        default: return "\(name) didn't start (\(status)), so its tools aren't available this message."
+        }
+    }
 }

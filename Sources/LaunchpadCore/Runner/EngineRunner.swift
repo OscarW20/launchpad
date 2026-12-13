@@ -36,6 +36,9 @@ public final class EngineRunner: @unchecked Sendable {
     /// lingered, and the commands of its child processes then (so the app can log what was holding it).
     public var onLingered: (@Sendable (EngineInvocation, Int32, Double, String) -> Void)?
 
+    /// Called once, when the engine reports which apps it started and how it went (the app says so in the chat if one failed).
+    public var onMCPStatus: (@Sendable (EngineInvocation, [MCPServerStatus]) -> Void)?
+
     public var onProcessStart: (@Sendable (EngineInvocation, Int32) -> Void)?
 
     public init(locator: CLILocator = CLILocator()) {
@@ -52,10 +55,11 @@ public final class EngineRunner: @unchecked Sendable {
 
         let onStart = onProcessStart
         let onBlank = onBlankResult
+        let onMCP = onMCPStatus
         let grace = lingerGrace
         let onLinger = onLingered
         Self.spawnThread { [locator] in
-            Self.execute(invocation, locator: locator, state: state, onStart: onStart, onBlank: onBlank, lingerGrace: grace, onLingered: onLinger, emit: { cont.yield($0) })
+            Self.execute(invocation, locator: locator, state: state, onStart: onStart, onBlank: onBlank, onMCP: onMCP, lingerGrace: grace, onLingered: onLinger, emit: { cont.yield($0) })
             cont.finish()
         }
         cont.onTermination = { reason in
@@ -71,7 +75,8 @@ public final class EngineRunner: @unchecked Sendable {
         t.start()
     }
 
-    private static func execute(_ inv: EngineInvocation, locator: CLILocator, state: RunState, onStart: (@Sendable (EngineInvocation, Int32) -> Void)? = nil, onBlank: (@Sendable (EngineInvocation, String) -> Void)? = nil, lingerGrace: TimeInterval = 10, onLingered: (@Sendable (EngineInvocation, Int32, Double, String) -> Void)? = nil, emit: @escaping (RunEvent) -> Void) {
+    private static func execute(_ inv: EngineInvocation, locator: CLILocator, state: RunState, onStart: (@Sendable (EngineInvocation, Int32) -> Void)? = nil, onBlank: (@Sendable (EngineInvocation, String) -> Void)? = nil,
+                                onMCP: (@Sendable (EngineInvocation, [MCPServerStatus]) -> Void)? = nil, lingerGrace: TimeInterval = 10, onLingered: (@Sendable (EngineInvocation, Int32, Double, String) -> Void)? = nil, emit: @escaping (RunEvent) -> Void) {
         if inv.engine == .local {
             guard let request = inv.local else {
                 emit(.failed(LocalModelErrors.badURL(nil)))
@@ -137,11 +142,13 @@ public final class EngineRunner: @unchecked Sendable {
         let readDone = DispatchSemaphore(value: 0)
         Self.spawnThread {
             var lineBuffer = Data()
+            var reportedMCP = false
             let out = stdout.fileHandleForReading
             func handle(line: Data) {
                 guard let text = String(data: line, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                       !text.isEmpty else { return }
                 for event in parser.parse(line: text) { gate.offer(event) }
+                if !reportedMCP, !parser.mcpServers.isEmpty { reportedMCP = true; onMCP?(inv, parser.mcpServers) }
             }
             while true {
                 let chunk = out.availableData

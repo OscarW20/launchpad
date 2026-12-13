@@ -141,4 +141,60 @@ final class SettingsRegistryTests: XCTestCase {
         let (text, isError) = s.call("request_setting", ["changes": [["setting": "app_toggle", "key": "computer_use", "value": "on"]]])
         XCTAssertTrue(isError); XCTAssertTrue(text.contains("which bot"), text)
     }
+
+    // MARK: "Enabled" must be true (Oscar: card said Browser on, the bot still had no browser)
+
+    func testAnAlreadyOnSettingIsSaidToBeAlreadyOnNotNewlyEnabled() {
+        let applier = FakeApplier(); applier.state["growth-lead|connector|playwright"] = "on"
+        let out = SettingsRegistry.enable(SettingCard(requests: [req(.connector, "growth-lead", "playwright", "on")]), in: cat, using: applier)
+        XCTAssertTrue(applier.applied.isEmpty, "nothing was written")
+        XCTAssertTrue(out.items[0].note!.hasSuffix("(it already was)"))
+        XCTAssertTrue(SettingsRegistry.answerText(out, in: cat).contains("already set"), "the bot is told the cause is elsewhere")
+    }
+
+    func testASettingThatDidntTakeIsNotReportedAsEnabled() {
+        final class Stubborn: SettingsApplier { func current(_ s: ResolvedSetting) -> String { "off" }; func apply(_ s: ResolvedSetting) throws {} }
+        let out = SettingsRegistry.enable(SettingCard(requests: [req(.connector, "growth-lead", "playwright", "on")]), in: cat, using: Stubborn())
+        XCTAssertEqual(out.items[0].state, .failed)
+        XCTAssertTrue(out.items[0].note!.contains("didn't take"))
+    }
+
+    func testEnablingAnAppPutsItInTheVeryNextRunsInvocation() throws {
+        // What the card writes (the connector id on the bot) is what the next run is built from.
+        var bot = Bot(id: "marketing-ops", name: "Marketing Ops")
+        let browser = Connector(id: "playwright", name: "Browser", kind: .stdio, command: "npx", args: ["-y", "@playwright/mcp@latest"])
+        func invocation(_ b: Bot) -> [String] {
+            var o = RunOptions(); o.manageConnectors = true; o.lean = true
+            o.connectors = MCPConfig.effective(for: b, groups: [], all: [browser])
+            return EngineCommand.invocation(for: b, prompt: "x", botDirectory: URL(fileURLWithPath: "/b"), sessionId: "sess", options: o).arguments
+        }
+        let before = invocation(bot)
+        XCTAssertFalse(before.joined(separator: " ").contains("mcp__playwright"))
+        let catalog = FakeCatalog(bots: [bot], groups: [], connectors: [("playwright", "Browser")], skills: [])
+        final class Writer: SettingsApplier {
+            var bot: Bot
+            init(_ b: Bot) { bot = b }
+            func current(_ s: ResolvedSetting) -> String { bot.connectors.contains(s.request.key ?? "") ? "on" : "off" }
+            func apply(_ s: ResolvedSetting) throws { if s.value == "on" { bot.connectors.append(s.request.key!) } else { bot.connectors.removeAll { $0 == s.request.key } } }
+        }
+        let writer = Writer(bot)
+        let card = SettingsRegistry.enable(SettingCard(requests: [req(.connector, "Marketing Ops", "Browser", "on")]), in: catalog, using: writer)
+        XCTAssertEqual(card.items[0].state, .enabled)
+        bot = writer.bot
+        let after = invocation(bot)
+        XCTAssertTrue(after.joined(separator: " ").contains("mcp__playwright"), "allowed")
+        let mcp = try XCTUnwrap(after.firstIndex(of: "--mcp-config").map { after[$0 + 1] })
+        XCTAssertTrue(mcp.contains("\"playwright\""), "and configured: \(mcp)")
+        XCTAssertTrue(after.contains("--resume") || after.contains("-r") || after.contains("sess"), "on a resumed session too")
+    }
+
+    func testTheEngineSaysWhichAppsStartedAndWhichFailed() {
+        let p = ClaudeStreamParser()
+        _ = p.parse(line: #"{"type":"system","subtype":"init","session_id":"s","mcp_servers":[{"name":"playwright","status":"failed"},{"name":"launchpad_chat","status":"connected"},{"name":"notion","status":"needs-auth"}]}"#)
+        XCTAssertEqual(p.mcpServers.map(\.name), ["playwright", "launchpad_chat", "notion"])
+        XCTAssertEqual(p.mcpServers.filter(\.failed).map(\.name), ["playwright", "notion"])
+        XCTAssertTrue(p.mcpServers[0].note.contains("didn't start (failed)"))
+        XCTAssertTrue(p.mcpServers[2].note.contains("signing in"))
+        XCTAssertTrue(p.mcpServers[1].isUp)
+    }
 }

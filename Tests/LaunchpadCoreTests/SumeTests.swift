@@ -7,6 +7,8 @@ final class FakeSume: RelayHTTP, @unchecked Sendable {
     var statusState = "completed"
     var generateStatus = 200
     var generateError = ""
+    var models: [[String: Any]]?
+    var artifact: [String: Any] = ["type": "image", "url": "https://files.example.com/out.png", "content_type": "image/png"]
     var png = Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4])
     func send(_ request: URLRequest) async throws -> (status: Int, body: Data) {
         lock.lock(); sent.append(request); lock.unlock()
@@ -14,13 +16,14 @@ final class FakeSume: RelayHTTP, @unchecked Sendable {
         func j(_ o: Any) -> Data { try! JSONSerialization.data(withJSONObject: o) }
         if url.host == "files.example.com" { return (200, png) }
         let path = url.path
-        if path.hasSuffix("/image-router/generate") {
+        if path.hasSuffix("/models"), let m = models { return (200, j(["data": ["models": m]])) }
+        if path.hasSuffix("/image-router/generate") || path.hasSuffix("/video-router/generate") {
             if generateStatus != 200 { return (generateStatus, j(["error": ["message": generateError]])) }
             return (200, j(["data": ["job": ["id": "job_abc12345"]]]))
         }
         if path.hasSuffix("/status") { return (200, j(["data": ["sume_status": statusState, "job": ["id": "job_abc12345"]]])) }
         if path.hasSuffix("/result") {
-            return (200, j(["data": ["credits_charged": 12, "result": ["artifacts": [["type": "image", "url": "https://files.example.com/out.png", "content_type": "image/png"]]]]]))
+            return (200, j(["data": ["credits_charged": 12, "result": ["artifacts": [artifact]]]]))
         }
         if path.hasSuffix("/files/upload") { return (200, j(["data": ["public_url": "https://files.example.com/ref.png"]])) }
         return (404, Data("{}".utf8))
@@ -116,7 +119,8 @@ final class SumeTests: XCTestCase {
 
     func testBadRequestsAreRefusedBeforeAnyCall() async {
         let (s, f, t) = make()
-        for bad in [SumeRequest(token: t, action: "generate", prompt: "  "), SumeRequest(token: t, action: "generate", prompt: "x", model: "nope"),
+        for bad in [SumeRequest(token: t, action: "generate", prompt: "  "), SumeRequest(token: t, action: "generate", prompt: "x", model: "no pe!"), SumeRequest(token: t, action: "generate", prompt: "x", inputs: "[1]"),
+                    SumeRequest(token: t, action: "generate", prompt: "x", inputs: #"{"model":"other"}"#),
                     SumeRequest(token: t, action: "generate", prompt: "x", aspect: "7:3"), SumeRequest(token: t, action: "status", job: "../x"),
                     SumeRequest(token: t, action: "wat")] {
             let r = await s.handle(bad); XCTAssertFalse(r.ok, bad.action)
@@ -134,7 +138,7 @@ final class SumeTests: XCTestCase {
         for path in ["/etc/hosts", NSHomeDirectory() + "/.ssh/id_ed25519", tmp.path + "/../outside.png", tmp.appendingPathComponent("notes.txt").path] {
             let r = await s2.handle(gen(t2, refs: [path])); XCTAssertFalse(r.ok, path)
         }
-        XCTAssertTrue(f2.sent.isEmpty)
+        XCTAssertFalse(f2.sent.contains { $0.url?.path.hasSuffix("/files/upload") == true || $0.url?.path.hasSuffix("generate") == true })
     }
 
     func testAJobThatIsStillRunningReturnsItsId() async {
@@ -149,6 +153,78 @@ final class SumeTests: XCTestCase {
     func testFileNamesCannotEscapeTheFolder() {
         XCTAssertEqual(SumePolicy.safeName("../../etc/passwd", fallback: "x"), "etc-passwd")
         XCTAssertEqual(SumePolicy.safeName("///", fallback: "x"), "x")
+    }
+
+    // MARK: Live model list
+
+    func catalog() -> [[String: Any]] {
+        [["id": "nano-banana-pro", "name": "Nano Banana Pro", "modality": "image", "pricing": ["credits_per_image": 8]],
+         ["id": "seedance-2.5", "name": "Seedance 2.5", "modality": "video", "pricing": ["credits_per_second_by_resolution": ["720p": 1.5, "1080p": 3]]],
+         ["id": "flux-pro", "name": "Flux Pro", "modality": "image", "pricing": [:]]]
+    }
+
+    func testModelsComeFromSumesLiveListAndCanBeSearched() async {
+        let f = FakeSume(); f.models = catalog()
+        let (s, _, t) = make(f)
+        let r = await s.handle(SumeRequest(token: t, action: "models"))
+        XCTAssertTrue(r.ok && r.text.contains("3 models") && r.text.contains("flux-pro [image]") && r.text.contains("seedance-2.5 [video] from 720p 1.5 credits/s"), r.text)
+        XCTAssertFalse(r.text.contains(key))
+        let q = await s.handle(SumeRequest(token: t, action: "models", query: "seed"))
+        XCTAssertTrue(q.text.contains("1 models") && !q.text.contains("flux-pro"), q.text)
+        _ = await s.handle(SumeRequest(token: t, action: "models"))
+        XCTAssertEqual(f.sent.filter { $0.url?.path.hasSuffix("/models") == true }.count, 1, "the list is cached")
+    }
+
+    func testAnyModelInTheLiveListWorksAndAnUnknownOneIsRefusedBeforeSpending() async {
+        let f = FakeSume(); f.models = catalog()
+        let (s, _, t) = make(f)
+        let ok = await s.handle(SumeRequest(token: t, action: "generate", prompt: "a cat", model: "flux-pro", name: "cat"))
+        XCTAssertTrue(ok.ok, ok.text)
+        let sentModel = String(decoding: f.sent.last { $0.url?.path.hasSuffix("/image-router/generate") == true }?.httpBody ?? Data(), as: UTF8.self)
+        XCTAssertTrue(sentModel.contains("flux-pro") && !sentModel.contains("\"resolution\""), "the poster model's own settings are not forced on other models")
+        let bad = await s.handle(SumeRequest(token: t, action: "generate", prompt: "a cat", model: "flux"))
+        XCTAssertFalse(bad.ok); XCTAssertTrue(bad.text.contains("flux-pro"), bad.text)
+        XCTAssertFalse(f.sent.contains { $0.url?.path.hasSuffix("generate") == true && String(decoding: $0.httpBody ?? Data(), as: UTF8.self).contains("\"flux\"") })
+    }
+
+    func testWhenTheListCantBeFetchedAnyWellFormedIdIsPassedOn() async {
+        let (s, f, t) = make()   // no /models route: 404
+        let r = await s.handle(SumeRequest(token: t, action: "generate", prompt: "x", model: "some-new-model"))
+        XCTAssertTrue(r.ok, r.text)
+        XCTAssertTrue(String(decoding: f.sent.last { $0.url?.path.hasSuffix("/image-router/generate") == true }?.httpBody ?? Data(), as: UTF8.self).contains("some-new-model"))
+        let m = await s.handle(SumeRequest(token: t, action: "models"))
+        XCTAssertTrue(m.ok && m.text.contains("nano-banana-pro") && m.text.contains("passed on"), m.text)
+    }
+
+    func testInputsAreSentAsTheyAre() async {
+        let f = FakeSume(); f.models = catalog()
+        let (s, _, t) = make(f)
+        _ = await s.handle(SumeRequest(token: t, action: "generate", prompt: "x", model: "nano-banana-pro", inputs: #"{"resolution":"4K","seed":7}"#))
+        let body = (try? JSONSerialization.jsonObject(with: f.sent.last { $0.url?.path.hasSuffix("/image-router/generate") == true }?.httpBody ?? Data())) as? [String: Any]
+        XCTAssertEqual(body?["resolution"] as? String, "4K"); XCTAssertEqual(body?["seed"] as? Int, 7)
+        XCTAssertEqual(body?["model"] as? String, "nano-banana-pro"); XCTAssertEqual(body?["mode"] as? String, "async")
+        let dir = tmp.appendingPathComponent("b")
+        let tool = Task.detached { SumeTool.call(["action": "generate", "prompt": "x", "inputs": ["seed": 7]], dir: dir, token: t, timeout: 3, sleep: { Thread.sleep(forTimeInterval: $0) }) }
+        var pending: [SumeRequest] = []
+        for _ in 0..<30 where pending.isEmpty { pending = SumeIPC.pending(in: dir); try? await Task.sleep(nanoseconds: 100_000_000) }
+        XCTAssertEqual(pending.first?.inputs.map { $0.contains("\"seed\"") }, true)
+        if let first = pending.first { SumeIPC.respond(to: first, with: .init(ok: true, text: "ok"), in: dir) }
+        _ = await tool.value
+    }
+
+    func testVideoModelsUseTheVideoRouterAndSaveAnMp4() async throws {
+        let f = FakeSume(); f.models = catalog()
+        f.artifact = ["type": "video", "url": "https://files.example.com/clip.mp4", "content_type": "video/mp4"]
+        let (s, _, t) = make(f)
+        let img = tmp.appendingPathComponent("ref.png"); try f.png.write(to: img)
+        let r = await s.handle(SumeRequest(token: t, action: "generate", prompt: "a wave", model: "seedance-2.5", references: [img.path], name: "wave", inputs: #"{"duration":5}"#))
+        XCTAssertTrue(r.ok && r.text.contains("wave.mp4"), r.text)
+        let req = f.sent.first { $0.url?.path.hasSuffix("/video-router/generate") == true }
+        XCTAssertNotNil(req)
+        let body = (try? JSONSerialization.jsonObject(with: req?.httpBody ?? Data())) as? [String: Any]
+        XCTAssertEqual(body?["duration"] as? Int, 5); XCTAssertNotNil(body?["reference_image_urls"]); XCTAssertNil(body?["num_images"])
+        XCTAssertFalse(f.sent.contains { $0.url?.path.hasSuffix("/image-router/generate") == true })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("out/wave.mp4").path))
     }
 
     // MARK: Wiring

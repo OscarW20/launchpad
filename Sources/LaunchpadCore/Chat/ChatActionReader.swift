@@ -102,7 +102,7 @@ public enum ChatActionApplier {
             switch a.tool {
             case .react:
                 guard let emoji = a.emoji, !ChatOps.normalisedEmoji(emoji).isEmpty,
-                      let target = history.last(where: { $0.role == .user && $0.deleted != true }) else { continue }
+                      let target = history.last(where: { $0.role == .user && $0.fromGroup == nil && $0.deleted != true }) else { continue }
                 let updated = ChatOps.react(current(target), emoji: emoji, by: botId)
                 if updated != current(target) { put(updated) }
             case .sendGif:

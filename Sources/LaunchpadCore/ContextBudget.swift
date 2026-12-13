@@ -64,14 +64,16 @@ public struct ContextBudgetStore {
 
 /// Picks which messages a bot is shown.
 public enum ContextSelection {
-    /// `candidates` in order, cut to `limit`: the newest messages, but always the last thing you wrote, anything that names
+    /// `candidates` in order, cut to `limit`: the newest messages, but always the last thing you wrote (not a message another group sent), anything that names
     /// `bot`, and the hand-off (the last message from `handedOnBy`). The rest of the room goes to the newest. Chronological.
     /// `omitted` is how many were left out.
     public static func select(_ candidates: [ChatMessage], for bot: String, handedOnBy: String?, limit: Int,
                               mentions: (ChatMessage) -> [String]) -> (kept: [ChatMessage], omitted: Int) {
         guard candidates.count > limit else { return (candidates, 0) }
         var must = Set<Int>()
-        if let i = candidates.lastIndex(where: { $0.role == .user }) { must.insert(i) }
+        // What YOU last wrote (another group's message is not that), and also the newest request from another group, which is its own task.
+        if let i = candidates.lastIndex(where: { $0.role == .user && $0.fromGroup == nil }) { must.insert(i) }
+        if let i = candidates.lastIndex(where: { $0.role == .user && $0.fromGroup != nil }) { must.insert(i) }
         for (i, m) in candidates.enumerated() where m.role != .notice && mentions(m).contains(bot) { must.insert(i) }
         if let by = handedOnBy, let i = candidates.lastIndex(where: { $0.role == .bot && $0.botId == by }) { must.insert(i) }
         var chosen = must

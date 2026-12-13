@@ -244,6 +244,29 @@ final class ContextBudgetTests: XCTestCase {
         XCTAssertTrue(on.simulator); XCTAssertTrue(ChatToolsConfig.from(arguments: on.arguments, environment: [:]).simulator)
         XCTAssertFalse(ChatToolsConfig.from(arguments: [], environment: [:]).simulator)
     }
+
+    func testAnotherGroupsMessageNeverStandsInForWhatTheUserLastWrote() {
+        var msgs: [ChatMessage] = [ChatMessage(role: .user, text: "REAL: ship only after I say so")]
+        for i in 0..<20 { msgs.append(botMsg("tester", "noise \(i)")) }
+        var other = ChatMessage(role: .user, text: "from growth: build the tracking")
+        other.fromGroup = GroupSendOrigin(groupId: "g", groupName: "Growth", botId: "b", botName: "B", threadId: "t", hop: 1, replyExpected: true)
+        msgs.append(other)
+        for i in 0..<20 { msgs.append(botMsg("tester", "later noise \(i)")) }
+        let r = ContextSelection.select(msgs, for: "backend", handedOnBy: nil, limit: 6, mentions: mentions)
+        XCTAssertTrue(r.kept.contains { $0.text.hasPrefix("REAL:") }, "the user's own last message is kept")
+        XCTAssertTrue(r.kept.contains { $0.fromGroup != nil }, "and so is the request from the other group")
+        // With only a cross-group message as the newest user-role one, the user's earlier word still stays.
+        let onlyOther = [ChatMessage(role: .user, text: "REAL 2")] + (0..<20).map { botMsg("tester", "n\($0)") } + [other] + (0..<20).map { botMsg("tester", "m\($0)") }
+        XCTAssertTrue(ContextSelection.select(onlyOther, for: "backend", handedOnBy: nil, limit: 6, mentions: mentions).kept.contains { $0.text == "REAL 2" })
+    }
+
+    func testAReactionNeverLandsOnAnotherGroupsMessage() {
+        var other = ChatMessage(role: .user, text: "from growth")
+        other.fromGroup = GroupSendOrigin(groupId: "g", groupName: "Growth", botId: "b", botName: "B", threadId: "t", hop: 1, replyExpected: true)
+        let mine = ChatMessage(role: .user, text: "hello from Oscar")
+        let r = ChatActionApplier.apply([ChatAction.react("👍")], extras: ChatReplyExtras(), history: [mine, other], botId: "frontend", planWait: 0)
+        XCTAssertEqual(r.changed.first?.id, mine.id, "the real user's message gets it")
+    }
 }
 
 /// A message that's cut for a bot can be read in full: the app saves it where bots can read but never write.

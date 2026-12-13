@@ -25,6 +25,8 @@ public struct ChatAction: Codable, Equatable, Sendable {
         case reportProblem = "report_problem"
         /// A picture from the bot's folder, shown in its reply (`message` is the caption, `path` the file).
         case postImage = "post_image"
+        /// A bot asking you to change a setting (an app for itself, a permission…). Only a card: your tap is what changes it.
+        case requestSetting = "request_setting"
     }
 
     public var id: String
@@ -49,11 +51,14 @@ public struct ChatAction: Codable, Equatable, Sendable {
     public var routine: RoutineRequest?
     /// post_image: the image file
     public var path: String?
+    /// request_setting
+    public var settings: [SettingRequest]?
 
     public init(id: String = UUID().uuidString.lowercased(), tool: Tool, at: Date = Date(), emoji: String? = nil,
                 search: String? = nil, question: String? = nil, options: [String]? = nil, option: Int? = nil,
                 reason: String? = nil, questions: [QuestionCard.Item]? = nil, message: String? = nil,
-                steps: [String]? = nil, routine: RoutineRequest? = nil, path: String? = nil) {
+                steps: [String]? = nil, routine: RoutineRequest? = nil, path: String? = nil, settings: [SettingRequest]? = nil) {
+        self.settings = settings
         self.path = path
         self.id = id
         self.tool = tool

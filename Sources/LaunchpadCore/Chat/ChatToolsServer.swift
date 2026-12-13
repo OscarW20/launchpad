@@ -126,6 +126,8 @@ public final class ChatToolsServer {
             return record(.vote(n, reason: reason.isEmpty ? nil : String(reason.prefix(140))))
         case "post_image":
             return postImage(args)
+        case "request_setting":
+            return requestSetting(args)
         case "ask_user":
             return askUser(args)
         case "share_plan":
@@ -181,6 +183,31 @@ public final class ChatToolsServer {
         var a = action
         a.at = now()
         return append(a) ? ("Done, it's in the chat.", false) : ("Couldn't do that right now.", true)
+    }
+
+    /// Posts a card asking the user to change a setting. It changes nothing itself: the app applies a change only when the user taps Enable,
+    /// and a tool can't do that tap. Anything that isn't on `SettingsRegistry`'s list, or that involves a key or password, is refused here.
+    private func requestSetting(_ args: [String: Any]) -> (String, Bool) {
+        let raw = (args["changes"] as? [[String: Any]]) ?? []
+        guard !raw.isEmpty else { return ("Give at least one change.", true) }
+        var requests: [SettingRequest] = []
+        for c in raw.prefix(6) {
+            guard let kind = SettingRequest.Kind(rawValue: str(c["setting"]).lowercased()) else {
+                return ("Unknown setting kind. Use one of: \(SettingRequest.Kind.allCases.map(\.rawValue).joined(separator: ", ")).", true)
+            }
+            let r = SettingRequest(kind: kind, target: opt(c["target"]), key: opt(c["key"]), value: str(c["value"]), reason: opt(c["reason"]))
+            if let e = SettingsRegistry.shapeError(r) { return (e.message, true) }
+            requests.append(r)
+        }
+        var a = ChatAction(tool: .requestSetting, settings: requests)
+        a.at = now()
+        guard append(a) else { return ("Ask in plain text instead.", true) }
+        return ("Shown to the user as a card with Enable and No. Nothing has changed yet: only their tap changes a setting, and you can't. End your reply now with one short line; their answer arrives as their next message.", false)
+    }
+
+    private func opt(_ v: Any?) -> String? {
+        let t = ((v as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
     }
 
     private func askUser(_ args: [String: Any]) -> (String, Bool) {
@@ -350,7 +377,7 @@ public final class ChatToolsServer {
     // MARK: Tool list
 
     public static let toolNames = ["create_routine", "list_routines", "ask_user", "share_plan", "react", "send_gif",
-                                   "start_poll", "vote", "use_app", "done_with_app", "report_problem", "post_image", SimulatorTool.name, WebPaneTool.name, SecretRelayTool.name]
+                                   "start_poll", "vote", "use_app", "done_with_app", "report_problem", "request_setting", "post_image", SimulatorTool.name, WebPaneTool.name, SecretRelayTool.name]
 
     /// What a bot is offered: everything except the simulator unless it's switched on (see `ChatToolsRun.wantsSimulator`).
     public static func tools(simulator: Bool, webPane: Bool = false, relay: Bool = false) -> [[String: Any]] {
@@ -428,6 +455,18 @@ public final class ChatToolsServer {
                 "app": ["type": s, "description": "App name, like Figma or Safari"],
                 "purpose": ["type": s, "description": "A few words on what you're doing"]] as [String: Any],
                 "required": ["app"]] as [String: Any]],
+            ["name": "request_setting",
+             "description": "Ask the user to change a setting, and they tap Enable or No: an app for a bot, a bot's permission or model, a skill, Full freedom for a group, or a browser switch. Use it instead of telling them to open Settings. It only posts the card; nothing changes until they tap, and you can't change settings yourself. Never for keys, tokens or passwords.",
+             "inputSchema": ["type": obj, "properties": [
+                "changes": ["type": "array", "maxItems": 6, "items": ["type": obj, "properties": [
+                    "setting": ["type": s, "enum": SettingRequest.Kind.allCases.map(\.rawValue),
+                                "description": "connector (an app on/off for a bot), group_connector, permission, model, skill, full_freedom, app_toggle"],
+                    "target": ["type": s, "description": "The bot (or group, for group_connector and full_freedom) id or name"],
+                    "key": ["type": s, "description": "connector/skill: its id or name. app_toggle: one of \(SettingsRegistry.appToggles.map(\.id).joined(separator: ", "))"],
+                    "value": ["type": s, "description": "on or off; for permission read-only, edit-workspace or full-access; for model a model name or default"],
+                    "reason": ["type": s, "description": "Why, in a few words"]] as [String: Any],
+                    "required": ["setting", "value"]] as [String: Any]]] as [String: Any],
+                "required": ["changes"]] as [String: Any]],
             ["name": "done_with_app", "description": "Let go of an app you claimed with use_app. Leave app out to let go of all of them.",
              "inputSchema": ["type": obj, "properties": ["app": ["type": s]]] as [String: Any]],
             SimulatorTool.schema,

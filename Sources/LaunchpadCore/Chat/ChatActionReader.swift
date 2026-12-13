@@ -38,8 +38,10 @@ public struct ChatReplyExtras: Codable, Equatable, Sendable {
     public var plan: PlanCard?
     public var questions: QuestionCard?
     public var images: [ChatImage]
+    public var settings: SettingCard?
 
-    public init(gif: GifRef? = nil, poll: Poll? = nil, plan: PlanCard? = nil, questions: QuestionCard? = nil, images: [ChatImage] = []) {
+    public init(gif: GifRef? = nil, poll: Poll? = nil, plan: PlanCard? = nil, questions: QuestionCard? = nil, images: [ChatImage] = [], settings: SettingCard? = nil) {
+        self.settings = settings
         self.images = images
         self.gif = gif
         self.poll = poll
@@ -47,7 +49,7 @@ public struct ChatReplyExtras: Codable, Equatable, Sendable {
         self.questions = questions
     }
 
-    public var isEmpty: Bool { gif == nil && poll == nil && plan == nil && questions == nil && images.isEmpty }
+    public var isEmpty: Bool { gif == nil && poll == nil && plan == nil && questions == nil && images.isEmpty && settings == nil }
 
     public func merge(into m: inout ChatMessage) {
         if let gif { m.gif = gif }
@@ -55,6 +57,7 @@ public struct ChatReplyExtras: Codable, Equatable, Sendable {
         if let plan { m.plan = plan }
         if let questions { m.questions = questions }
         if !images.isEmpty { m.images = images }
+        if let settings { m.settings = settings }
     }
 }
 
@@ -122,6 +125,8 @@ public enum ChatActionApplier {
                 result.planShown = true
             case .createRoutine:
                 if let r = a.routine { result.routines.append(r) }
+            case .requestSetting:
+                if let r = a.settings, !r.isEmpty { result.extras.settings = SettingCard(requests: Array(r.prefix(6)), askedAt: a.at) }
             case .postImage:
                 if let p = a.path, !p.isEmpty, result.extras.images.count < 8 { result.extras.images.append(ChatImage(path: p, caption: a.message)) }
             case .reportProblem:

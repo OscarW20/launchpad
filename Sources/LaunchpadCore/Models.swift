@@ -329,6 +329,8 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     public var plan: PlanCard?
     /// Questions the bot asked as tappable choices.
     public var questions: QuestionCard?
+    /// A setting the bot asked you to change (Enable / No).
+    public var settings: SettingCard?
 
     // Added with the safety guard. All optional, so chat logs written before still decode.
 

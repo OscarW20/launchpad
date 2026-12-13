@@ -111,11 +111,22 @@ public enum GroupTransferError: Error, Equatable, Sendable {
     }
 }
 
+/// A send whose answer hasn't come back yet.
+public struct AwaitingReply: Codable, Equatable, Sendable {
+    public var origin: GroupSendOrigin
+    public var targetGroupId: String
+    public var targetLead: String
+    /// When it was delivered: the answer is the lead's last words after this.
+    public var sentAt: Date
+}
+
 /// The counts that stop a loop: hops per thread (reset when you speak) and messages per pair of groups per day.
 public struct GroupTransferLedger: Codable, Equatable, Sendable {
     public var hops: [String: Int] = [:]          // thread id -> hops since you last spoke in either group
     public var threadGroups: [String: [String]] = [:]
     public var days: [String: Int] = [:]          // "yyyy-MM-dd|a|b" -> messages that day
+    /// Sends that asked for an answer and haven't had one, by thread. Kept here so an app restart doesn't lose them.
+    public var awaiting: [String: AwaitingReply] = [:]
 
     public init() {}
 
@@ -132,7 +143,7 @@ public final class GroupTransfers: @unchecked Sendable {
     public static let maxFiles = 5
     public static let maxFileBytes = 5 * 1024 * 1024
 
-    public struct Delivery: Equatable, Sendable {
+    public struct Delivery: Codable, Equatable, Sendable {
         public var request: GroupSendRequest
         public var origin: GroupSendOrigin
         public var targetGroup: ReachableGroup
@@ -244,6 +255,10 @@ public final class GroupTransfers: @unchecked Sendable {
         l.hops[d.origin.threadId] = d.origin.hop
         l.threadGroups[d.origin.threadId] = [d.origin.groupId, d.targetGroup.id]
         l.days[GroupTransferLedger.dayKey(d.origin.groupId, d.targetGroup.id, now: now()), default: 0] += 1
+        if d.origin.isReply { l.awaiting[d.origin.threadId] = nil }      // the answer went back: nothing left to wait for
+        else if d.origin.replyExpected {
+            l.awaiting[d.origin.threadId] = AwaitingReply(origin: d.origin, targetGroupId: d.targetGroup.id, targetLead: d.targetLead, sentAt: now())
+        }
         save(l)
         lock.unlock()
         var text = d.request.message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -265,6 +280,48 @@ public final class GroupTransfers: @unchecked Sendable {
         if changed { save(l) }
     }
 
+    /// Sends waiting for an answer from this group.
+    public func awaitingReply(from groupId: String) -> [AwaitingReply] { load().awaiting.values.filter { $0.targetGroupId == groupId }.sorted { $0.sentAt < $1.sentAt } }
+
+    /// Gives up on an answer (the user said so, or it can't be sent).
+    public func stopWaiting(thread: String) {
+        lock.lock(); defer { lock.unlock() }
+        var l = load(); l.awaiting[thread] = nil; save(l)
+    }
+
+    /// The answer to a send, from the target lead's final words: what goes back to the group that asked. nil if there's nothing to say.
+    public static func answer(for a: AwaitingReply, finalText: String) -> GroupSendRequest? {
+        let t = finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        let body = t.count > maxMessage ? String(t.prefix(maxMessage - 40)) + "\n… (cut: ask for the rest)" : t
+        return GroupSendRequest(target: a.origin.groupId, message: body, replyExpected: false)
+    }
+
     /// The day's count between two groups (for showing "3 of 10 today").
     public func sentToday(between a: String, and b: String) -> Int { load().days[GroupTransferLedger.dayKey(a, b, now: now())] ?? 0 }
+}
+
+/// Requests waiting for your Send / No, kept on disk (Launchpad's data folder) so an app restart doesn't lose them.
+public struct PendingGroupSends: Codable, Equatable, Sendable {
+    public struct Entry: Codable, Equatable, Sendable {
+        public var delivery: GroupTransfers.Delivery; public var sourceChat: String; public var at: Date
+        /// The chat notice that shows its Send / No buttons.
+        public var noticeId: String?
+        public init(delivery: GroupTransfers.Delivery, sourceChat: String, at: Date, noticeId: String? = nil) {
+            self.delivery = delivery; self.sourceChat = sourceChat; self.at = at; self.noticeId = noticeId
+        }
+    }
+    public var entries: [String: Entry] = [:]
+    public init() {}
+
+    public static func load(_ url: URL) -> PendingGroupSends {
+        guard let d = try? Data(contentsOf: url), let p = try? JSONDecoder().decode(PendingGroupSends.self, from: d) else { return PendingGroupSends() }
+        return p
+    }
+    public func save(_ url: URL) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let d = try? JSONEncoder().encode(self) { try? d.write(to: url, options: .atomic) }
+    }
+    /// Requests older than a week are dropped.
+    public mutating func prune(now: Date = Date()) { entries = entries.filter { now.timeIntervalSince($0.value.at) < 7 * 86_400 } }
 }

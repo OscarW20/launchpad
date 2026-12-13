@@ -2330,3 +2330,8 @@ Oscar's 11:23 pm screenshot (chat-stall brief): Members showed Frontend "Checkin
 - A message another group sent shows "Growth Lead · #OAS Growth" (or "Reply from …") above the bubble; click jumps to the source message (`GroupOriginChip`).
 - A held request's notice gets **Send** / **No** buttons (`GroupToGroup` is now `@Observable`; `cardFor` maps notice id → request id). Pending requests are in memory only: after a restart the buttons are gone.
 - Not tried by hand.
+
+## 2026-12-13: Group-to-group: the answer goes back by itself, and held requests survive a restart
+- A send that asked for an answer is remembered in the ledger (`AwaitingReply`, in Launchpad's data folder). When the target group's run finishes normally (`.done`), the lead's last words after the send go back to the group that asked, on the same thread, marked as a reply and not asking for another (`GroupTransfers.answer`, `AppModel.sendBackAnswers`). It needs no second tap: the send was already allowed (Full freedom or your Send). If the lead already answered with `send_to_group`, nothing is waiting; a lead with nothing to say sends nothing; answers over 6000 characters are cut with a note. Counts toward the 3-hop limit like any send.
+- Held requests (waiting for Send / No) are saved to `group-pending.json` with their notice id, so after a restart the notice keeps its buttons (dropped after a week). `PendingGroupSends`.
+- Tests: 3 new (answer round trip across a restart, no wait when none asked/empty/long answer, held request saved and pruned). 974 tests, 0 failures. Not tested: the app flow. Known edge: if the target group finishes an unrelated earlier run first, its lead's last message after the send time is what goes back.

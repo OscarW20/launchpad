@@ -14,17 +14,43 @@ final class GroupToGroup {
     /// The notice message that shows the Send / No buttons -> its request id.
     private(set) var cardFor: [String: String] = [:]
 
+    private var file: URL?
+
+    /// Held requests are kept on disk, so they (and their buttons) survive an app restart.
+    func configure(paths: LaunchpadPaths) {
+        guard file == nil else { return }
+        let url = paths.launchpadData.appendingPathComponent("group-pending.json")
+        file = url
+        var stored = PendingGroupSends.load(url)
+        stored.prune()
+        for (id, e) in stored.entries {
+            pending[id] = (e.delivery, e.sourceChat)
+            if let n = e.noticeId { cardFor[n] = id }
+        }
+    }
+
+    private func persist() {
+        guard let file else { return }
+        var s = PendingGroupSends()
+        for (id, p) in pending { s.entries[id] = .init(delivery: p.delivery, sourceChat: p.sourceChat, at: Date(), noticeId: cardFor.first { $0.value == id }?.key) }
+        s.save(file)
+    }
+
     func registerPending(_ id: String, _ d: GroupTransfers.Delivery, sourceChat: String, noticeId: String? = nil) {
         pending[id] = (d, sourceChat)
         if let noticeId { cardFor[noticeId] = id }
+        persist()
     }
     /// The request still waiting behind this notice, if any.
     func request(forNotice id: String) -> String? { cardFor[id].flatMap { pending[$0] != nil ? $0 : nil } }
-    func takePending(_ id: String) -> (GroupTransfers.Delivery, String)? { pending.removeValue(forKey: id).map { ($0.delivery, $0.sourceChat) } }
+    func takePending(_ id: String) -> (GroupTransfers.Delivery, String)? {
+        defer { persist() }
+        return pending.removeValue(forKey: id).map { ($0.delivery, $0.sourceChat) }
+    }
 }
 
 extension AppModel {
-    var groupTransfers: GroupTransfers { GroupTransfers(paths: paths) }
+    var groupTransfers: GroupTransfers { GroupToGroup.shared.configure(paths: paths); return GroupTransfers(paths: paths) }
 
     /// The groups this bot's group can send to, written for the run so the tool can check a name and list the others.
     func writeReachableGroups(for chat: ChatMeta, runId: String) -> String? {
@@ -37,7 +63,7 @@ extension AppModel {
     }
 
     /// A bot asked to send something to another group.
-    func handleGroupSend(_ request: GroupSendRequest, chatId: String, botId: String, messageId: String) {
+    func handleGroupSend(_ request: GroupSendRequest, chatId: String, botId: String, messageId: String, autoAnswer: Bool = false) {
         guard let meta = chat(chatId), let bot = bot(botId) else { return }
         let source = meta.kind == .group ? group(meta.groupId) : nil
         let store = WorkspaceStore(paths: paths)
@@ -51,7 +77,7 @@ extension AppModel {
             isReply = true
         }
         let plan = groupTransfers.plan(request, source: source, bot: bot, messageId: messageId, reachable: reachable,
-                                       leadOf: { self.group($0)?.lead }, fullFreedom: approvalMode(for: source?.id) == .fullFreedom,
+                                       leadOf: { self.group($0)?.lead }, fullFreedom: autoAnswer || approvalMode(for: source?.id) == .fullFreedom,
                                        threadId: thread, isReply: isReply, ownRoots: ChatImages.roots(for: botId, groupId: source?.id, paths: paths))
         switch plan {
         case .refused(let e):
@@ -63,6 +89,18 @@ extension AppModel {
             notifyNeedsYou(ReplyNotice(title: d.summary, body: String(d.request.message.prefix(120)), needsYou: true), chatId: chatId)
         case .send(let d):
             deliverGroupSend(d, from: chatId)
+        }
+    }
+
+    /// The group finished its work: the answer to every send it was asked for goes back to the group that asked, in the lead's own last words.
+    /// (A send that was approved, or went out under Full freedom, doesn't need a second tap for its answer.) If the lead already answered with
+    /// `send_to_group`, nothing is waiting any more.
+    func sendBackAnswers(from group: BotGroup, chatId: String) {
+        for waiting in groupTransfers.awaitingReply(from: group.id) {
+            guard let lead = bot(waiting.targetLead) else { groupTransfers.stopWaiting(thread: waiting.origin.threadId); continue }
+            let final = messages(for: chatId).last { $0.role == .bot && $0.botId == lead.id && $0.createdAt >= waiting.sentAt && !$0.text.isEmpty }
+            guard let text = final?.text, let request = GroupTransfers.answer(for: waiting, finalText: text) else { continue }
+            handleGroupSend(request, chatId: chatId, botId: lead.id, messageId: final?.id ?? "", autoAnswer: true)
         }
     }
 

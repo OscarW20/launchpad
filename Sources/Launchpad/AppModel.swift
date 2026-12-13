@@ -1276,7 +1276,9 @@ final class AppModel {
 
     private func groupFinished(_ chatId: String, group: BotGroup, outcome: GroupOutcome) {
         switch outcome {
-        case .done, .stopped, .awaitingApproval:
+        case .done:
+            sendBackAnswers(from: group, chatId: chatId)
+        case .stopped, .awaitingApproval:
             break
         case .handoffLimitReached, .loopDetected:
             // Stuck, not finished: say why. (A routine hand-off never gets here; the cap is generous.)

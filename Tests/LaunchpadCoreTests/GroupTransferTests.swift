@@ -165,4 +165,50 @@ final class GroupTransferTests: XCTestCase {
         let round = try JSONCoding.decoder().decode(ChatMessage.self, from: JSONCoding.encoder().encode(m))
         XCTAssertEqual(round.fromGroup?.label, "B · #G")
     }
+
+    // MARK: The answer going back by itself
+
+    func testASendThatExpectsAnAnswerIsRememberedAndTheLeadsFinalWordsGoBack() throws {
+        guard case .send(let d) = plan(GroupSendRequest(target: "dev oas", message: "build the Meta tracking")) else { return XCTFail() }
+        _ = transfers.deliver(d)
+        // Remembered across an app restart (a fresh object reads the same file).
+        let restarted = GroupTransfers(paths: paths, now: { self.clock })
+        let waiting = restarted.awaitingReply(from: "dev-oas")
+        XCTAssertEqual(waiting.count, 1); XCTAssertEqual(waiting[0].origin.groupId, "oas-growth")
+        XCTAssertTrue(restarted.awaitingReply(from: "oas-growth").isEmpty)
+        let req = try XCTUnwrap(GroupTransfers.answer(for: waiting[0], finalText: "Done: tracking is on main, commit abc123."))
+        XCTAssertEqual(req.target, "oas-growth"); XCTAssertFalse(req.replyExpected)
+        // Sending that answer (same thread, as a reply) clears the wait and doesn't ask for another answer.
+        let devReach = [ReachableGroup(id: growth.id, name: growth.name, lead: "Growth Lead")]
+        let p = restarted.plan(req, source: dev, bot: Bot(id: "lead-5", name: "Lead 5"), messageId: nil, reachable: devReach, leadOf: { _ in "growth-lead" },
+                               fullFreedom: true, threadId: waiting[0].origin.threadId, isReply: true, ownRoots: [])
+        guard case .send(let r) = p else { return XCTFail("\(p)") }
+        let out = restarted.deliver(r)
+        XCTAssertTrue(out.text.contains("tracking is on main"))
+        XCTAssertTrue(restarted.awaitingReply(from: "dev-oas").isEmpty)
+    }
+
+    func testNoAnswerIsWaitedForWhenNoneWasAskedForOrTheLeadHasNothingToSay() throws {
+        guard case .send(let d) = plan(GroupSendRequest(target: "dev oas", message: "fyi", replyExpected: false)) else { return XCTFail() }
+        _ = transfers.deliver(d)
+        XCTAssertTrue(transfers.awaitingReply(from: "dev-oas").isEmpty)
+        guard case .send(let e) = plan(GroupSendRequest(target: "dev oas", message: "question")) else { return XCTFail() }
+        _ = transfers.deliver(e)
+        let a = try XCTUnwrap(transfers.awaitingReply(from: "dev-oas").first)
+        XCTAssertNil(GroupTransfers.answer(for: a, finalText: "   \n"))
+        transfers.stopWaiting(thread: a.origin.threadId)
+        XCTAssertTrue(transfers.awaitingReply(from: "dev-oas").isEmpty)
+        let long = GroupTransfers.answer(for: a, finalText: String(repeating: "x", count: 9000))!
+        XCTAssertLessThanOrEqual(long.message.count, GroupTransfers.maxMessage); XCTAssertTrue(long.message.contains("cut"))
+    }
+
+    func testAHeldRequestSurvivesARestart() throws {
+        guard case .needsApproval(let d) = plan(GroupSendRequest(target: "dev oas", message: "when you can"), free: false) else { return XCTFail() }
+        let url = root.appendingPathComponent("pending.json")
+        var p = PendingGroupSends(); p.entries[d.request.id] = .init(delivery: d, sourceChat: "chat1", at: clock); p.save(url)
+        let back = PendingGroupSends.load(url)
+        XCTAssertEqual(back.entries[d.request.id]?.delivery, d); XCTAssertEqual(back.entries[d.request.id]?.sourceChat, "chat1")
+        var old = back; old.prune(now: clock.addingTimeInterval(8 * 86_400)); XCTAssertTrue(old.entries.isEmpty)
+        XCTAssertTrue(PendingGroupSends.load(root.appendingPathComponent("none.json")).entries.isEmpty)
+    }
 }

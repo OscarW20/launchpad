@@ -461,7 +461,7 @@ public final class ChatToolsServer {
                 "changes": ["type": "array", "maxItems": 6, "items": ["type": obj, "properties": [
                     "setting": ["type": s, "enum": SettingRequest.Kind.allCases.map(\.rawValue),
                                 "description": "connector (an app on/off for a bot), group_connector, permission, model, skill, full_freedom, app_toggle"],
-                    "target": ["type": s, "description": "The bot (or group, for group_connector and full_freedom) id or name"],
+                    "target": ["type": s, "description": "The bot (or group, for group_connector and full_freedom) id or name. Also required for the app_toggle computer_use, which is per bot."],
                     "key": ["type": s, "description": "connector/skill: its id or name. app_toggle: one of \(SettingsRegistry.appToggles.map(\.id).joined(separator: ", "))"],
                     "value": ["type": s, "description": "on or off; for permission read-only, edit-workspace or full-access; for model a model name or default"],
                     "reason": ["type": s, "description": "Why, in a few words"]] as [String: Any],

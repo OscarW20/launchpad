@@ -119,6 +119,9 @@ public enum SettingsRegistry {
         ("simulator", "iPhone simulator", "bots can build and test phone apps in the simulator pane"),
     ]
 
+    /// Switches that belong to one bot, so the request must name it as `target`.
+    public static let perBotToggles: Set<String> = ["computer_use"]
+
     static let onWords: Set<String> = ["on", "true", "yes", "enable", "enabled", "1"]
     static let offWords: Set<String> = ["off", "false", "no", "disable", "disabled", "0"]
     static let secretWords = ["token", "secret", "password", "passwd", "api_key", "apikey", "api-key", "credential", "private_key", "bearer"]
@@ -150,6 +153,7 @@ public enum SettingsRegistry {
         case .appToggle:
             guard let k = r.key, appToggles.contains(where: { $0.id == k }) else { return .unknownSetting(r.key ?? "") }
             if boolean(r.value) == nil { return .badValue("Say \"on\" or \"off\".") }
+            if perBotToggles.contains(k), (r.target ?? "").isEmpty { return .missing("which bot (name it as the target: this switch is per bot)") }
         }
         return nil
     }

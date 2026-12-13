@@ -2311,3 +2311,6 @@ Oscar's 11:23 pm screenshot (chat-stall brief): Members showed Frontend "Checkin
 - `SettingsFromChat.swift` (app): `AppSettingsCatalog` (bots, groups, apps, skills), `AppSettingsApplier` (apps/skills/permission/model via the bot and group stores, Full freedom via `setApprovalMode` = the protected `ApprovalModes` store, the six Settings switches via their own centres; computer use needs the bot as target), `SettingsCardView` (Enable / No, then Undo), `answerSettings` / `undoSettings` on AppModel.
 - Tap posts "Enabled: …" in the chat and tells the bot with `SettingsRegistry.answerText`, like a question's answer. A card waiting on you sends the needs-you notification.
 - Not tried by hand (no way to click): the card, Enable, Undo. Applier is app-side so has no unit tests; Core's are Backend's.
+
+## 2026-12-13: request_setting: Computer use must name the bot
+- Frontend's card for the Computer use switch said "missing which bot" when the request left `target` out. The tool now refuses it at once with that reason (so the bot can fix it in the same turn, instead of a broken card), and the tool description says the `computer_use` toggle is per bot and needs `target`. `SettingsRegistry.perBotToggles`. 1 test; 956 tests, 0 failures.

@@ -132,4 +132,13 @@ final class SettingsRegistryTests: XCTestCase {
         let old = try? JSONCoding.decoder().decode(ChatMessage.self, from: Data(#"{"id":"a","role":"bot","text":"hi","steps":[],"status":"done","createdAt":"2026-12-01T00:00:00Z"}"#.utf8))
         XCTAssertNil(old?.settings)
     }
+
+    func testComputerUseNeedsTheBotNamed() {
+        XCTAssertEqual(SettingsRegistry.shapeError(req(.appToggle, nil, "computer_use", "on")), .missing("which bot (name it as the target: this switch is per bot)"))
+        XCTAssertNil(SettingsRegistry.shapeError(req(.appToggle, "frontend", "computer_use", "on")))
+        XCTAssertNil(SettingsRegistry.shapeError(req(.appToggle, nil, "shared_tabs", "on")), "the app-wide switches need no bot")
+        let s = ChatToolsServer(config: ChatToolsConfig(actionsFile: "/nonexistent/x.jsonl"))
+        let (text, isError) = s.call("request_setting", ["changes": [["setting": "app_toggle", "key": "computer_use", "value": "on"]]])
+        XCTAssertTrue(isError); XCTAssertTrue(text.contains("which bot"), text)
+    }
 }

@@ -217,6 +217,7 @@ struct BotMessageView: View {
                     if let questions = message.questions {
                         QuestionCardView(card: questions, messageId: message.id, chatId: chatId)
                     }
+                    if let settings = message.settings { SettingsCardView(card: settings, messageId: message.id, chatId: chatId) }
                     if let poll = message.poll { PollView(poll: poll, messageId: message.id, chatId: chatId) }
 
                     if live {

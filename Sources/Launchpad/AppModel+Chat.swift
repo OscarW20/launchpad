@@ -27,6 +27,9 @@ extension AppModel {
         if let q = extras.questions, !q.answered, current.questions == nil {
             notifyNeedsYou(ReplyNotice(title: "\(name) needs you", body: q.items.first?.text ?? "Asked you a question", needsYou: true), chatId: chatId)
         }
+        if let c = extras.settings, c.isPending, current.settings == nil {
+            notifyNeedsYou(ReplyNotice(title: "\(name) needs a setting changed", body: "Tap Enable in the chat", needsYou: true), chatId: chatId)
+        }
         if let p = extras.plan, p.state == .waiting, current.plan == nil {
             notifyNeedsYou(ReplyNotice(title: "\(name) has a plan", body: p.message, needsYou: true), chatId: chatId)
         }

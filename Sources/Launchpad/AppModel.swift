@@ -1096,7 +1096,8 @@ final class AppModel {
         if meta.kind == .group {
             if isRunning(chatId) {
                 if let running = runningGroups[chatId] {
-                    let interjection = ChatMessage(id: message.id, role: .user, text: prompt, createdAt: message.createdAt)
+                    var interjection = ChatMessage(id: message.id, role: .user, text: prompt, createdAt: message.createdAt)
+                    interjection.fromGroup = message.fromGroup      // another group's request stays labelled, not the user's words
                     if steerNow {
                         // Stop the step that's running now (its work so far is kept) so the bot you @mentioned, or the lead,
                         // answers this straight away instead of when the turn ends.

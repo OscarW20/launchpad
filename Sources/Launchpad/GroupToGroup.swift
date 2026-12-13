@@ -75,6 +75,9 @@ extension AppModel {
            let last = messages(for: chatId).last(where: { $0.fromGroup?.groupId == target.id }), let o = last.fromGroup {
             thread = o.threadId
             isReply = true
+        } else if let o = messages(for: chatId).last(where: { $0.fromGroup != nil })?.fromGroup {
+            // Passing a request on to a third group continues the same chain, so a ring of groups can't go round more than 3 times.
+            thread = o.threadId
         }
         let plan = groupTransfers.plan(request, source: source, bot: bot, messageId: messageId, reachable: reachable,
                                        leadOf: { self.group($0)?.lead }, fullFreedom: autoAnswer || approvalMode(for: source?.id) == .fullFreedom,

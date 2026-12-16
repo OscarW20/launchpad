@@ -25,7 +25,7 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(HireCatalog.roles.count, 35)
         XCTAssertEqual(SkillCatalog.all.count, 41)
         XCTAssertEqual(SkillCatalog.starters.map(\.id), StarterSkills.all.map(\.id))
-        XCTAssertEqual(ConnectorCatalog.all.count, 41)
+        XCTAssertEqual(ConnectorCatalog.all.count, 42)
         XCTAssertEqual(TeamPacks.all.count, 5)
         assertUnique(HireCatalog.roles.map(\.id), "role")
         assertUnique(HireCatalog.roles.map(\.name), "role name")

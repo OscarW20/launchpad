@@ -2363,3 +2363,8 @@ Oscar's 11:23 pm screenshot (chat-stall brief): Members showed Frontend "Checkin
 - Fix: the tool now waits (up to 20 s, app polls every 0.5 s) for the app's answer, a small file next to the run's actions file (`GroupSendOutcome`): "sent" / "held" (NOT sent yet, waiting for Send) / "refused: reason" (error result, "don't tell the user it was sent"). No answer = "Not confirmed", also an error. The tool never says "Sent" on its own.
 - Files may come from the bot's folders, its group's folder and `Shared/` (`ChatImages.sendRoots`); key/secret-file, size and count rules unchanged; `post_image` roots unchanged.
 - Tests: 2 new, 1 changed. 998 tests, 0 failures. Not tried live.
+
+## Mobbin app
+
+- Added Mobbin to Settings › Apps › Design: Mobbin's official hosted MCP server at `https://api.mobbin.com/mcp` (Streamable HTTP). Sign-in is OAuth in the browser on first use; MCP access needs a paid Mobbin plan. No key is stored.
+- Tests: full suite. Not tried live (needs Oscar's Mobbin sign-in).

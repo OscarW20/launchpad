@@ -200,6 +200,9 @@ public enum ConnectorCatalog {
                docs: "https://help.figma.com/hc/en-us/articles/32132100833559"),
         remote("canva", "Canva", "Design", "Find and create Canva designs.", url: "https://mcp.canva.com/mcp",
                logo: "canva.png", symbol: "scribble.variable", tint: "#00C4CC", docs: "https://www.canva.dev/docs/connect/canva-mcp-server-setup/"),
+        // Mobbin's official hosted server; sign-in is OAuth in the browser on first use (Pro or Team plan).
+        remote("mobbin", "Mobbin", "Design", "Search real app screens and flows for design reference.", url: "https://api.mobbin.com/mcp",
+               logo: nil, symbol: "iphone.gen3", tint: "#111111", docs: "https://docs.mobbin.com/mcp/clients/overview"),
         sse("webflow", "Webflow", "Design", "Edit CMS items and site content.", url: "https://mcp.webflow.com/sse",
             logo: "webflow.svg", symbol: "globe", tint: "#146EF5", docs: "https://developers.webflow.com/mcp/reference/overview"),
         // Data

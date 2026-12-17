@@ -123,10 +123,54 @@ public struct BlankReplyReport: Equatable, Sendable {
         return s.count > 1500 ? String(s.prefix(1500)) + "…" : s
     }
 
+    /// The same facts as the log line, as a short entry a bot can read (`BlankRunLog`).
+    public var markdown: String {
+        let f = ISO8601DateFormatter()
+        let secs = String(format: "%.1f", endedAt.timeIntervalSince(startedAt))
+        return """
+        ## \(f.string(from: endedAt)): \(botId)
+
+        - chat: `\(chatId)`, run: `\(runId)`
+        - origin: \(origin)
+        - session: \(sessionId ?? "none"), resumed: \(resumed ? "yes" : "no")
+        - took: \(secs) s, runs queued ahead: \(queuedBehind)
+        - engine result: \(resultLine.map { "`" + $0.replacingOccurrences(of: "`", with: "'").replacingOccurrences(of: "\n", with: " ") + "`" } ?? "no result line")
+
+        """
+    }
+
     /// One line for the log.
     public var logLine: String {
         let secs = String(format: "%.1f", endedAt.timeIntervalSince(startedAt))
         return "blank reply: bot=\(botId) chat=\(chatId) run=\(runId) origin=\(origin) session=\(sessionId ?? "none") resumed=\(resumed) "
             + "took=\(secs)s queuedBehind=\(queuedBehind) result=\(resultLine ?? "no result line")"
+    }
+}
+
+/// Every blank reply, written where the team's bots can read it (`<group workspace>/diagnostics/blank-runs.md`), so the cause can be
+/// worked out without the app's log. Keys and tokens are already cut out of the entries (`BlankReplyReport.cleaned`).
+public enum BlankRunLog {
+    public static let maxBytes = 120_000
+    public static let header = "# Blank replies\n\nOne entry per reply that ended with no text and no steps, newest last. Written by Launchpad; read-only for bots.\n\n"
+
+    public static func file(in workspace: URL) -> URL { workspace.appendingPathComponent("diagnostics/blank-runs.md") }
+
+    /// Adds the entry; when the file passes `maxBytes` the oldest entries are dropped.
+    @discardableResult
+    public static func append(_ report: BlankReplyReport, workspace: URL, fileManager fm: FileManager = .default) -> URL? {
+        let url = file(in: workspace)
+        do {
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            var text = (fm.contents(atPath: url.path).flatMap { String(data: $0, encoding: .utf8) }) ?? header
+            text += report.markdown
+            if text.utf8.count > maxBytes {
+                let entries = text.components(separatedBy: "\n## ").dropFirst()
+                var kept = Array(entries)
+                while kept.joined().utf8.count > maxBytes / 2, kept.count > 1 { kept.removeFirst() }
+                text = header + kept.map { "## " + $0 }.joined(separator: "\n")
+            }
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch { return nil }
     }
 }

@@ -126,7 +126,7 @@ extension GuardEngine {
     static func credentialShellReason(_ command: String, cwd: String, config: GuardConfig) -> String? {
         let roots = config.credentialRoots
         // Commands that print a sign-in or a keychain item.
-        if matches(command, CredentialFiles.printingPatterns) {
+        if matches(GuardEngine.executableText(command), CredentialFiles.printingPatterns) {
             return CredentialFiles.reason + (command.lowercased().contains("supabase") || command.lowercased().contains("vercel") ? " " + CredentialFiles.relayHint : "")
         }
 
@@ -159,7 +159,7 @@ extension GuardEngine {
                 if operands.count <= 1, roots.contains(where: { ShellPath.inside($0, here) }) { return CredentialFiles.reason }
             }
         }
-        return credentialTextReason(command, cwd: cwd, config: config)
+        return credentialTextReason(GuardEngine.executableText(command), cwd: cwd, config: config)
     }
 
     /// The same places, found in the text of a command: through variables, quotes, here-documents and inline code that the

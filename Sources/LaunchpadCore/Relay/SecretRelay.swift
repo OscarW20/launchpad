@@ -77,7 +77,9 @@ public enum SecretRelayPolicy {
         var out = text
         for v in values where v.count >= 6 { out = out.replacingOccurrences(of: v, with: "[hidden]") }
         let patterns = [#"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"#, #"\bsb_(secret|publishable)_[A-Za-z0-9_-]{8,}"#,
-                        #"\b(sbp|vcp|vercel)_[A-Za-z0-9_-]{16,}"#, #"\bBearer\s+[A-Za-z0-9._~+/=-]{12,}"#]
+                        #"\b(sbp|vcp|vercel)_[A-Za-z0-9_-]{16,}"#, #"\bBearer\s+[A-Za-z0-9._~+/=-]{12,}"#,
+                        // Other common key shapes: Anthropic/OpenAI (sk-…), GitHub, Slack, AWS, Sume.
+                        #"\bsk-[A-Za-z0-9_-]{20,}"#, #"\bgh[pousr]_[A-Za-z0-9]{20,}"#, #"\bxox[abprs]-[A-Za-z0-9-]{10,}"#, #"\bAKIA[0-9A-Z]{16}\b"#, #"\bsume_[A-Za-z0-9_]{16,}"#]
         for p in patterns { out = out.replacingOccurrences(of: p, with: "[hidden]", options: .regularExpression) }
         return out
     }

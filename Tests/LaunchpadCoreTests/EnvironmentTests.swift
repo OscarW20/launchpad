@@ -173,15 +173,19 @@ final class EnvironmentReadGuardTests: XCTestCase {
     }
 
     func testTheRuleHoldsWhateverTheRulesSay() throws {
-        // Even with every approval rule set to allow and Full freedom on, reading the environment is refused.
+        // With Full freedom on, the shell's variables can be read (the engine holds no secrets). Without it, reading them is refused, whatever the rules say.
         var bot = Bot(id: "scout", name: "Scout")
         for category in ApprovalCategory.allCases { bot.rules.set(.allow, for: category) }
         let cfg = GuardRulesFile.config(for: bot, paths: paths, fullFreedom: true, secretVariables: ["LP_GITHUB_TOKEN"])
         XCTAssertTrue(cfg.fullFreedom)
         let file = try GuardRulesFile.write(cfg, botId: "scout", paths: paths).path
+        var ask = cfg; ask.fullFreedom = false
+        let askFile = try GuardRulesFile.write(ask, botId: "scout", paths: paths).path
         for command in ["printenv", "env", "echo $LP_GITHUB_TOKEN", "python3 -c 'import os;print(os.environ)'"] {
             let call: [String: Any] = ["session_id": "s", "tool_name": "Bash", "tool_input": ["command": command], "cwd": paths.botDir("scout").path]
-            let result = GuardHook.run(input: try JSONSerialization.data(withJSONObject: call), rulesPath: file, askBase: nil, grants: nil)
+            let data = try JSONSerialization.data(withJSONObject: call)
+            XCTAssertEqual(GuardHook.run(input: data, rulesPath: file, askBase: nil, grants: nil).exitCode, 0, "Full freedom: \(command)")
+            let result = GuardHook.run(input: data, rulesPath: askFile, askBase: nil, grants: nil)
             XCTAssertEqual(result.exitCode, 2, command)
             XCTAssertEqual(result.stderr, GuardEngine.environmentReason, command)
         }

@@ -1679,6 +1679,10 @@ final class AppModel {
                                               resumed: m.resumed, startedAt: m.started, endedAt: Date(), queuedBehind: m.queuedBehind,
                                               resultLine: blankLines[runId])
                 Self.runLog.error("\(report.logLine, privacy: .public)")
+                // And where the team's bots can read it: the group's workspace (or the bot's own, in a one-to-one chat).
+                let place = chat(m.chat).flatMap { $0.kind == .group ? $0.groupId : nil }
+                    .map { paths.groups.appendingPathComponent($0, isDirectory: true).appendingPathComponent("workspace", isDirectory: true) } ?? paths.workspace(m.bot)
+                BlankRunLog.append(report, workspace: place)
             }
         }
 

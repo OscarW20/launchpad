@@ -132,17 +132,81 @@ public enum GuardEngine {
         return nil
     }
 
+    /// Text of the command that can act, as opposed to text that is only data. Left out: the body of a here-document unless a shell or
+    /// interpreter on that line will run it, what `echo` and `printf` print, and the message of `git commit -m` / `gh ... --body`. The
+    /// words, redirections and every real command (including $( ) inside the data) are all still looked at.
+    static func executableText(_ command: String) -> String {
+        let parsed = ShellParser.parse(command)
+        let runsBodies = parsed.flatMap { ShellParser.expand($0, depth: 0) }.contains { c in
+            guard let h = c.head else { return false }
+            return isInterpreter(h) || ShellParser.shells.contains(h) || h == "eval" || h == "source" || h == "."
+        }
+        var parts: [String] = []
+        var seenBodies = Set<String>()
+        for c in parsed {
+            var words = c.words
+            let head = c.head ?? ""
+            if head == "echo" || head == "printf" {
+                // What it prints is data, but a variable in it is expanded and printed: keep those names.
+                let names = c.words.dropFirst().flatMap { w in
+                    (try? NSRegularExpression(pattern: #"\$\{?[A-Za-z_!][A-Za-z0-9_]*\}?"#))?.matches(in: w, range: NSRange(location: 0, length: (w as NSString).length))
+                        .map { (w as NSString).substring(with: $0.range) } ?? []
+                }
+                words = [head] + names
+            } else if head == "git" || head == "gh" || head == "glab" {
+                let valueOptions: Set<String> = head == "git" ? ["-m", "--message", "-F"] : ["-m", "--message", "-F", "--body", "-b", "--title", "--notes"]
+                var kept: [String] = []
+                var skip = false
+                for w in words {
+                    if skip { skip = false; continue }
+                    if valueOptions.contains(w) { skip = true; continue }
+                    if w.hasPrefix("--message=") || w.hasPrefix("--body=") || w.hasPrefix("--title=") || w.hasPrefix("--notes=") { continue }
+                    kept.append(w)
+                }
+                words = kept
+            }
+            // Text given to a shell or interpreter is code: a "$" in its quotes is the shell's own to expand.
+            let inner = ShellParser.expand(c, depth: 0).compactMap { $0.head }
+            if (inner + [head]).contains(where: { isInterpreter($0) || ShellParser.shells.contains($0) || $0 == "eval" || $0 == "xargs" }) || c.words.contains(where: { ["bash", "sh", "zsh", "eval"].contains(($0 as NSString).lastPathComponent) }) {
+                words = words.map { $0.replacingOccurrences(of: String(ShellParser.literalDollar), with: "$") }
+            }
+            var line = words.joined(separator: " ")
+            for o in c.outputs { line += " > " + o }
+            for i in c.inputs { line += " < " + i }
+            parts.append(line)
+            if runsBodies { for b in c.heredocBodies where seenBodies.insert(b).inserted { parts.append(b) } }
+        }
+        return parts.joined(separator: "\n")
+    }
+
+    /// Does the command hide what it touches from a word-by-word check: an interpreter or shell running code, `eval`, or a variable
+    /// or substitution standing in for a path? Only then is the text searched for protected folders.
+    static func opaque(_ command: String, cwd: String) -> Bool {
+        for c in ShellParser.walk(command, cwd: cwd).map({ $0.0 }) {
+            if let h = c.head, isInterpreter(h) || ShellParser.shells.contains(h) || h == "eval" || h == "source" || h == "." { return true }
+            if (c.words + c.outputs + c.inputs).contains(where: { $0.contains("$") || $0.contains("`") }) { return true }
+        }
+        return false
+    }
+
     static let destructiveCommands: Set<String> = ["rm", "rmdir", "unlink", "shred", "srm", "trash", "mv", "chmod", "chflags", "chown", "rsync"]
     static let copyCommands: Set<String> = ["cp", "ditto", "rsync", "install", "ln", "patch"]
     static let writingCommands: Set<String> = ["tee", "truncate", "touch", "dd", "mkdir", "xattr", "setfile"]
 
     static func blockedShell(_ command: String, cwd: String, config: GuardConfig) -> String? {
-        if let reason = environmentReadReason(command, config: config) { return CredentialFiles.withSumeHint(reason, command: command) }
-        let text = normalized(command)
-        if writes(command) {
-            if namesDataFolder(command, config: config) { return protectedReason }
-            for skill in config.locked where mentions(text, skill, cwd: cwd) { return lockedReason(skill) }
-            for p in config.protected where mentions(text, p, cwd: cwd) { return protectedReason }
+        // In a Full freedom group, printing the shell's variables is allowed (the engine holds no secrets: see `EngineEnvironment`).
+        if !config.fullFreedom, let reason = environmentReadReason(command, config: config) { return CredentialFiles.withSumeHint(reason, command: command) }
+        // What the command runs, without text that is only data: here-document bodies for `cat`, what `echo` prints, a commit message.
+        // Naming a protected folder in a note is not touching it. The per-command check below (real targets) still applies to every command.
+        let exec = executableText(command)
+        let text = normalized(exec)
+        if writes(exec) {
+            if namesDataFolder(exec, config: config) || namesDataFolderEscaped(command) { return protectedReason }
+            // A path named in text that a word-by-word check can't follow: only for code, eval and variables.
+            if opaque(command, cwd: cwd) {
+                for skill in config.locked where mentions(text, skill, cwd: cwd) { return lockedReason(skill) }
+                for p in config.protected where mentions(text, p, cwd: cwd) { return protectedReason }
+            }
         }
         // Path by path, following cd: writing into a locked skill or a protected file, or removing a folder above one.
         let guarded = config.locked.map { ($0, lockedReason($0)) } + config.protected.map { ($0, protectedReason) }
@@ -165,6 +229,10 @@ public enum GuardEngine {
                 || (head == "perl" && c.args.contains { $0.hasPrefix("-i") || $0.hasPrefix("-pi") })
             let options = { (w: String) -> Bool in w.hasPrefix("-") && !w.contains("/") }
             var targets = c.outputs
+            // `curl -o file`, `wget -O file`, `cmd --output file`: the file after the option is written.
+            for (k, w) in c.words.enumerated() where ["-o", "-O", "--output", "--out", "--output-document", "--outfile"].contains(w) && k + 1 < c.words.count {
+                targets.append(c.words[k + 1])
+            }
             if destructive || edits || head == "tar" || head == "unzip" {
                 targets += c.args.filter { !options($0) }
             } else if copies, let dest = c.args.last(where: { !options($0) }) {
@@ -210,6 +278,11 @@ public enum GuardEngine {
 
     public static let unreadableReason = "Launchpad couldn't read this bot's safety rules, so this can't run. Tell the user: try again, and if it keeps happening, reinstall the app."
 
+    /// The data folder spelled with ANSI-C escapes (a dollar sign, a quote, then a backslash x or u code), which hide the name from a plain search.
+    static func namesDataFolderEscaped(_ command: String) -> Bool {
+        command.range(of: #"\$'[^']*\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|[0-7]{2,3})"#, options: .regularExpression) != nil
+    }
+
     /// Launchpad's data folder in any spelling (escaped spaces, quotes, other case, globs), or one of its
     /// folders named through a variable we can't see ("$D/rules/x.json").
     static func namesDataFolder(_ command: String, config: GuardConfig) -> Bool {
@@ -248,7 +321,9 @@ public enum GuardEngine {
     ///
     /// This is friction, not a boundary: a script file that reads the environment, or an encoding trick, gets past it.
     /// The boundary is the engine never holding a secret (see `EngineEnvironment`).
-    public static func environmentReadReason(_ command: String, config: GuardConfig) -> String? {
+    public static func environmentReadReason(_ rawCommand: String, config: GuardConfig) -> String? {
+        // Only what the shell would act on: not here-document text, not what echo prints, and not '...' (which never expands).
+        let command = executableText(rawCommand).replacingOccurrences(of: "'[^']*'", with: "''", options: .regularExpression)
         // Naming a secret variable: $NAME, ${NAME}, ${!PREFIX@}.
         if let named = try? NSRegularExpression(pattern: #"\$\{?([A-Za-z_][A-Za-z0-9_]*)"#) {
             let ns = command as NSString
@@ -259,7 +334,7 @@ public enum GuardEngine {
         if command.range(of: #"\$\{![A-Za-z_]*"#, options: .regularExpression) != nil { return environmentReason }
         if command.range(of: #"/(proc/[^\s/]+|self)/environ"#, options: .regularExpression) != nil { return environmentReason }
 
-        for top in ShellParser.parse(command) {
+        for top in ShellParser.parse(rawCommand) {
             // A bare `env` (and `sudo env`, `nohup env`) unwraps to nothing, so look at what was written too.
             let unwrapped = ShellParser.expand(top, depth: 0)
             let bareWrapper = unwrapped.contains { $0.words.isEmpty } && top.words.contains { ($0 as NSString).lastPathComponent == "env" }
@@ -295,7 +370,7 @@ public enum GuardEngine {
                 // An inline script or here-document that reads the environment.
                 if isInterpreter(head) {
                     let inline = c.heredoc || c.args.contains { ["-c", "-e", "-E", "--eval", "-p", "--print", "-r", "-"].contains($0) }
-                    let code = c.args.joined(separator: " ") + (c.heredoc ? " " + command : "")
+                    let code = c.args.joined(separator: " ") + " " + c.heredocBodies.joined(separator: "\n")
                     if inline, code.range(of: environmentCode, options: .regularExpression) != nil { return environmentReason }
                     if inline, head == "ruby" || head == "perl", code.range(of: environmentCodeRubyPerl, options: .regularExpression) != nil {
                         return environmentReason
@@ -413,10 +488,11 @@ public enum GuardEngine {
         var found: [Finding] = []
         func first(_ patterns: [String]) -> String? { cmds.first { matches($0.0.raw, patterns) }?.0.raw }
         if let t = deleteTrigger(command, cmds: cmds, folder: config.folder) { found.append(Finding(category: .delete, trigger: t)) }
-        if matches(command, spendPatterns) { found.append(Finding(category: .spend, trigger: first(spendPatterns))) }
-        if matches(command, sendPatterns) { found.append(Finding(category: .send, trigger: first(sendPatterns))) }
+        let exec = executableText(command)   // not the text of a note, a commit message or a file being written
+        if matches(exec, spendPatterns) { found.append(Finding(category: .spend, trigger: first(spendPatterns))) }
+        if matches(exec, sendPatterns) { found.append(Finding(category: .send, trigger: first(sendPatterns))) }
         let change = changePatterns + config.changePatterns
-        if matches(command, change) { found.append(Finding(category: .change, trigger: first(change) ?? command)) }
+        if matches(exec, change) { found.append(Finding(category: .change, trigger: first(change) ?? command)) }
         if let t = outsideTrigger(command, cmds: cmds, cwd: cwd, roots: config.roots) { found.append(Finding(category: .shell, trigger: t)) }
         return found
     }

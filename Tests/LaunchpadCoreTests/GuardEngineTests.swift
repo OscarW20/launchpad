@@ -149,7 +149,7 @@ final class GuardEngineTests: XCTestCase {
         check(tool("Edit", ["file_path": ".claude/skills/my-weekly-report-1a2b3c/SKILL.md"], open), deny, "edit locked skill relative denied")
         check(tool("Edit", ["file_path": folder + "/.claude/skills/my-other-9z9z9z/SKILL.md"], open), .pass, "edit unlocked skill passes")
         check(bash("sed -i '' 's/a/b/' .claude/skills/my-weekly-report-1a2b3c/SKILL.md", open), deny, "sed on locked skill denied")
-        check(bash("echo hi >> \(skill)/SKILL.md", open), deny, "echo into locked skill denied")
+        check(bash("echo hi >> \"\(skill)/SKILL.md\"", open), deny, "echo into locked skill denied")
         check(bash("cat .claude/skills/my-weekly-report-1a2b3c/SKILL.md", open), .pass, "cat locked skill passes")
         check(bash("rm -rf .claude/skills/my-weekly-report-1a2b3c", open), deny, "rm locked skill denied")
         check(tool("Write", ["file_path": rulesDir + "/abc.json"], open), deny, "rules file denied")

@@ -16,8 +16,12 @@ public struct ShellCommand: Equatable, Sendable {
     public var raw: String
     /// The line has a here-document (<<), whose text isn't in the words.
     public var heredoc = false
+    /// The text of the here-documents on this command's line. It is data for `cat` or `tee`, and code for a shell or interpreter, so it is
+    /// kept apart from the words: it must never be read as commands of its own.
+    public var heredocBodies: [String] = []
 
-    public init(words: [String], outputs: [String] = [], inputs: [String] = [], raw: String, heredoc: Bool = false) {
+    public init(words: [String], outputs: [String] = [], inputs: [String] = [], raw: String, heredoc: Bool = false, heredocBodies: [String] = []) {
+        self.heredocBodies = heredocBodies
         self.words = words
         self.outputs = outputs
         self.inputs = inputs
@@ -36,6 +40,8 @@ public struct ShellCommand: Equatable, Sendable {
 /// and follows cd. Anything it can't follow (a cd to a variable, say) is reported as unknown, so the guard
 /// can treat it as risky instead of guessing.
 public enum ShellParser {
+    /// Stands in for a "$" inside single quotes in a parsed word.
+    static let literalDollar: Character = "\u{E000}"
     /// Folder-changing commands.
     public static let changesDirectory: Set<String> = ["cd", "pushd", "popd", "chdir"]
 
@@ -81,7 +87,7 @@ public enum ShellParser {
             if first.range(of: #"^[A-Za-z_][A-Za-z0-9_]*\+?="#, options: .regularExpression) != nil { w.removeFirst(); continue }
             if name == "eval" {
                 guard depth < 6 else { break }
-                return parse(w.dropFirst().joined(separator: " ")).flatMap { expand($0, depth: depth + 1) }
+                return parse(w.dropFirst().joined(separator: " ").replacingOccurrences(of: String(literalDollar), with: "$")).flatMap { expand($0, depth: depth + 1) }
             }
             guard let takesValue = wrappers[name] else { break }
             w.removeFirst()
@@ -107,7 +113,7 @@ public enum ShellParser {
         if let head = c.head, shells.contains(head),
            let flag = c.args.firstIndex(where: { $0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("c") }),
            flag + 1 < c.words.endIndex, depth < 6 {
-            return parse(c.words[flag + 1]).flatMap { expand($0, depth: depth + 1) }
+            return parse(c.words[flag + 1].replacingOccurrences(of: String(literalDollar), with: "$")).flatMap { expand($0, depth: depth + 1) }
         }
         return [c]
     }
@@ -123,6 +129,8 @@ public enum ShellParser {
         var redirect = 0   // 1: the next word is a file written to, 2: a file read from
         var rawStart = 0
         let heredoc = line.contains("<<")
+        var pending: [(delim: String, quoted: Bool, strip: Bool)] = []
+        var lineStart = 0   // index in `out` of the first command of the current line
 
         func endWord() {
             guard inWord else { return }
@@ -183,7 +191,8 @@ public enum ShellParser {
                 i += 2; continue
             case "'":
                 var j = i + 1
-                while j < chars.count, chars[j] != "'" { cur.append(chars[j]); j += 1 }
+                // A dollar sign in '...' is not an expansion: marked, so nothing reads it as a variable. (A shell run with -c gets it back.)
+                while j < chars.count, chars[j] != "'" { cur.append(chars[j] == "$" ? literalDollar : chars[j]); j += 1 }
                 inWord = true; i = j + 1; continue
             case "\"":
                 var j = i + 1
@@ -205,8 +214,57 @@ public enum ShellParser {
                 let (inner, end) = until("}", from: i + 2); cur += "${" + inner + "}"; inWord = true; i = end + 1; continue
             case " ", "\t":
                 endWord()
+            case "<" where next == "<" && !(i + 2 < chars.count && chars[i + 2] == "<"):
+                // A here-document: `<<EOF`, `<<-EOF`, `<<'EOF'`. Its text starts on the next line and is not shell.
+                var j = i + 2
+                var strip = false
+                if j < chars.count, chars[j] == "-" { strip = true; j += 1 }
+                while j < chars.count, chars[j] == " " || chars[j] == "\t" { j += 1 }
+                var delim = "", quoted = false
+                while j < chars.count, !" \t\n;|&()<>".contains(chars[j]) {
+                    let c = chars[j]
+                    if c == "'" || c == "\"" {
+                        quoted = true; j += 1
+                        while j < chars.count, chars[j] != c { delim.append(chars[j]); j += 1 }
+                        j += 1; continue
+                    }
+                    if c == "\\" { quoted = true; j += 1; if j < chars.count { delim.append(chars[j]); j += 1 }; continue }
+                    delim.append(c); j += 1
+                }
+                endWord()
+                pending.append((delim, quoted, strip))
+                i = j; continue
             case ";", "\n", "|", "(", ")":
                 endCommand(i)
+                if ch == "\n", !pending.isEmpty {
+                    var pos = i + 1
+                    var bodies: [String] = []
+                    for p in pending {
+                        var lines: [String] = []
+                        var closed = false
+                        while pos < chars.count {
+                            var end = pos
+                            while end < chars.count, chars[end] != "\n" { end += 1 }
+                            var text = String(chars[pos..<end])
+                            pos = min(end + 1, chars.count)
+                            if p.strip { while text.hasPrefix("\t") { text.removeFirst() } }
+                            if text == p.delim { closed = true; break }
+                            lines.append(text)
+                        }
+                        _ = closed
+                        let body = lines.joined(separator: "\n")
+                        bodies.append(body)
+                        // An unquoted here-document still runs $( ) and backticks.
+                        if !p.quoted, depth < 6 { for s in substitutions(in: body) { out += parse(s, depth: depth + 1) } }
+                    }
+                    pending = []
+                    for k in lineStart..<out.count where out[k].heredocBodies.isEmpty { out[k].heredocBodies = bodies }
+                    rawStart = pos
+                    i = pos
+                    lineStart = out.count
+                    continue
+                }
+                if ch == "\n" { lineStart = out.count }
             case "&":
                 if next == ">" {
                     endWord(); redirect = 1; i += 2
@@ -235,6 +293,33 @@ public enum ShellParser {
             i += 1
         }
         endCommand(chars.count)
+        return out
+    }
+}
+
+extension ShellParser {
+    /// The commands inside `$( … )` and backticks in a here-document body.
+    static func substitutions(in body: String) -> [String] {
+        let chars = Array(body)
+        var out: [String] = []
+        var i = 0
+        while i < chars.count {
+            if chars[i] == "\\" { i += 2; continue }
+            if chars[i] == "$", i + 1 < chars.count, chars[i + 1] == "(" {
+                var level = 1, j = i + 2
+                while j < chars.count, level > 0 {
+                    if chars[j] == "(" { level += 1 } else if chars[j] == ")" { level -= 1 }
+                    j += 1
+                }
+                out.append(String(chars[(i + 2)..<max(i + 2, j - 1)])); i = j; continue
+            }
+            if chars[i] == "`" {
+                var j = i + 1
+                while j < chars.count, chars[j] != "`" { j += 1 }
+                out.append(String(chars[(i + 1)..<min(j, chars.count)])); i = j + 1; continue
+            }
+            i += 1
+        }
         return out
     }
 }
